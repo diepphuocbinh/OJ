@@ -435,6 +435,16 @@ else:
                 },
                 ('flatpages.FlatPage', 'fa-file-text-o'),
                 ('judge.MiscConfig', 'fa-question-circle'),
+                {
+                    'model': 'offline_judge.OfflineExam',
+                    'icon': 'fa-graduation-cap',
+                    'children': [
+                        'offline_judge.OfflineExamProblem',
+                        'offline_judge.OfflineStudent',
+                        'offline_judge.OfflineSubmission',
+                        'offline_judge.OfflineJudgeHistory',
+                    ],
+                },
             ],
             'dashboard': {
                 'breadcrumbs': True,
@@ -446,6 +456,7 @@ INSTALLED_APPS += (
     'django.contrib.admin',
     'judge',
     'urlshortener',
+    'offline_judge',
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.flatpages',

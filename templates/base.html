@@ -340,6 +340,9 @@
                             {% if request.user.is_staff or request.user.is_superuser %}
                                 <li><a href="{{ url('admin:index') }}">{{ _('Admin') }}</a></li>
                             {% endif %}
+                            {% if request.user.is_staff or request.user.is_superuser or request.user.has_perm('offline_judge.manage_exam') %}
+                                <li><a href="{{ url('offline_judge:exam_list') }}">{{ _('Chấm bài Offline') }}</a></li>
+                            {% endif %}
                             <li><a href="{{ url('user_edit_profile') }}">{{ _('Edit profile') }}</a></li>
                             {% if request.user.is_impersonate %}
                                 <li><a href="{{ url('impersonate-stop') }}">{{ _('Stop impersonating') }}</a></li>
