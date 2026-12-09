@@ -57,9 +57,9 @@
             // 3. Visual extension mapping editor synced with hidden ext_mapping JSON input
             var enabledLanguages = {{ enabled_languages_json|safe }};
             var defaultExtMap = {
-                '.cpp': 'CPP20',
-                '.cc': 'CPP20',
-                '.cxx': 'CPP20',
+                '.cpp': 'CPP14',
+                '.cc': 'CPP14',
+                '.cxx': 'CPP14',
                 '.c': 'C11',
                 '.py': 'PY3',
                 '.pas': 'PAS',
@@ -130,7 +130,7 @@
                 }
                 var keys = Object.keys(parsed);
                 if (!keys.length) {
-                    addExtRow('.cpp', 'CPP20');
+                    addExtRow('.cpp', 'CPP14');
                 } else {
                     for (var i = 0; i < keys.length; i++) {
                         addExtRow(keys[i], parsed[keys[i]]);
@@ -251,26 +251,53 @@
                 }
             }
 
-            $('#form_set tr.dynamic-form').formset({
-                prefix: '{{ problem_formset.prefix }}',
-                addText: '<i class="fa fa-plus"></i> {{ _("Thêm bài thi") }}',
-                addCssClass: 'button',
-                deleteText: '<i class="fa fa-trash" aria-hidden="true"></i>',
-                added: function ($row) {
-                    // Clean cloned select2 artifacts
-                    $row.find('.select2-container').remove();
-                    var $sel = $row.find('select[id$="-problem"]');
-                    $sel.empty().val(null).removeClass('select2-hidden-accessible').removeAttr('data-select2-id').removeAttr('aria-hidden').removeAttr('tabindex');
-                    $row.find('input[id$="-max_points"]').val(100);
-                    $row.find('input[id$="-custom_code"], input[id$="-input_file"], input[id$="-output_file"]').val('');
-                    $row.find('.csoj-io-cell').text('—');
-                    $row.find('.drag-handle').remove();
-                    _initProblemPicker($sel[0]);
-                    _applyDragModeUI();
-                },
-                removed: function () {
-                    _renumberOrders();
-                },
+            var formPrefix = '{{ problem_formset.prefix }}';
+            var $totalForms = $('#id_' + formPrefix + '-TOTAL_FORMS');
+
+            function _setupDeleteCell($row) {
+                var $del = $row.find('input[id$="-DELETE"]');
+                if ($del.length) {
+                    $del.hide();
+                    if ($del.is(':checked')) {
+                        $row.hide();
+                    }
+                }
+            }
+
+            $('#form_set tr.dynamic-form').each(function () {
+                _setupDeleteCell($(this));
+            });
+
+            $('#btn-add-problem-row').on('click', function () {
+                var idx = parseInt($totalForms.val(), 10) || 0;
+                var tplHtml = $('#empty-problem-row-template').html().replace(/__prefix__/g, idx);
+                var $row = $(tplHtml);
+                $('#form_set').append($row);
+                $totalForms.val(idx + 1);
+                _setupDeleteCell($row);
+                $row.find('input[id$="-max_points"]').val(100);
+                _initProblemPicker($row.find('select[id$="-problem"]')[0]);
+                _applyDragModeUI();
+            });
+
+            $('#form_set').on('click', '.btn-delete-problem-row', function (e) {
+                e.preventDefault();
+                var $row = $(this).closest('tr.dynamic-form');
+                var $del = $row.find('input[id$="-DELETE"]');
+                var hasId = !!$row.find('input[id$="-id"]').val();
+                if (hasId && $del.length) {
+                    $del.prop('checked', true);
+                    $row.hide();
+                } else {
+                    if ($del.length) {
+                        $del.prop('checked', true);
+                        $row.find('select[id$="-problem"]').val(null);
+                        $row.hide();
+                    } else {
+                        $row.remove();
+                    }
+                }
+                _renumberOrders();
             });
 
             $('#form_set').sortable({
@@ -522,15 +549,53 @@
                                     {% endif %}
                                 </td>
                                 <td>
-                                    {% if problem_formset.can_delete and pform.instance.pk %}
+                                    {% if problem_formset.can_delete %}
                                         {{ pform.DELETE }}
                                     {% endif %}
+                                    <a href="javascript:void(0)" class="btn-delete-problem-row" title="{{ _('Xóa bài thi này') }}">
+                                        <i class="fa fa-trash" aria-hidden="true"></i>
+                                    </a>
                                 </td>
                             </tr>
                         {% endfor %}
                     </tbody>
+                    <tfoot>
+                        <tr>
+                            <td colspan="8">
+                                <button type="button" id="btn-add-problem-row" class="button" style="width: 100%;">
+                                    <i class="fa fa-plus"></i> {{ _('Thêm bài thi') }}
+                                </button>
+                            </td>
+                        </tr>
+                    </tfoot>
                 </table>
             </div>
+
+            <script type="text/template" id="empty-problem-row-template">
+                {% set ef = problem_formset.empty_form %}
+                <tr class="dynamic-form">
+                    <td class="order-column">
+                        {{ ef.id }}
+                        {{ ef.order }}
+                    </td>
+                    <td style="text-align: left;">
+                        <select name="{{ ef.problem.html_name }}" id="{{ ef.problem.auto_id }}" style="width: 100%;"></select>
+                    </td>
+                    <td>{{ ef.custom_code }}</td>
+                    <td>{{ ef.max_points }}</td>
+                    <td>{{ ef.input_file }}</td>
+                    <td>{{ ef.output_file }}</td>
+                    <td class="csoj-io-cell" style="font-size: 0.85em;">—</td>
+                    <td>
+                        {% if problem_formset.can_delete %}
+                            {{ ef.DELETE }}
+                        {% endif %}
+                        <a href="javascript:void(0)" class="btn-delete-problem-row" title="{{ _('Xóa bài thi này') }}">
+                            <i class="fa fa-trash" aria-hidden="true"></i>
+                        </a>
+                    </td>
+                </tr>
+            </script>
         </div>
 
         <div style="display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 15px;">

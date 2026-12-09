@@ -14,7 +14,7 @@ from django.views.generic import ListView
 
 from judge.models import Judge, Language, Problem
 from judge.utils.views import DiggPaginatorMixin, TitleMixin
-from offline_judge.forms import OfflineExamForm, OfflineExamProblemFormSet
+from offline_judge.forms import OfflineExamForm, OfflineExamProblemCreateFormSet, OfflineExamProblemFormSet
 from offline_judge.mixins import OfflineJudgeAccessMixin
 from offline_judge.models import OfflineExam, OfflineExamProblem
 
@@ -105,12 +105,12 @@ class ExamCreateView(OfflineJudgeAccessMixin, View):
 
     def get(self, request):
         form = OfflineExamForm()
-        problem_formset = OfflineExamProblemFormSet(prefix='problems')
+        problem_formset = OfflineExamProblemCreateFormSet(prefix='problems')
         return render(request, self.template_name, self._build_context(form, problem_formset))
 
     def post(self, request):
         form = OfflineExamForm(request.POST)
-        problem_formset = OfflineExamProblemFormSet(request.POST, prefix='problems')
+        problem_formset = OfflineExamProblemCreateFormSet(request.POST, prefix='problems')
         if form.is_valid() and problem_formset.is_valid():
             with transaction.atomic():
                 exam = form.save(commit=False)

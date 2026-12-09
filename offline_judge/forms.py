@@ -162,6 +162,15 @@ OfflineExamProblemFormSet = inlineformset_factory(
     OfflineExamProblem,
     form=OfflineExamProblemForm,
     formset=BaseOfflineExamProblemFormSet,
+    extra=0,
+    can_delete=True,
+)
+
+OfflineExamProblemCreateFormSet = inlineformset_factory(
+    OfflineExam,
+    OfflineExamProblem,
+    form=OfflineExamProblemForm,
+    formset=BaseOfflineExamProblemFormSet,
     extra=1,
     can_delete=True,
 )

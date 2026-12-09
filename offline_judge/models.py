@@ -10,9 +10,9 @@ from django.utils.translation import gettext_lazy as _
 
 def default_ext_mapping():
     return {
-        '.cpp': 'CPP20',
-        '.cc': 'CPP20',
-        '.cxx': 'CPP20',
+        '.cpp': 'CPP14',
+        '.cc': 'CPP14',
+        '.cxx': 'CPP14',
         '.c': 'C11',
         '.py': 'PY3',
         '.pas': 'PAS',
@@ -63,7 +63,7 @@ class OfflineExam(models.Model):
         default=default_ext_mapping,
         blank=True,
         verbose_name=_('Ánh xạ đuôi file'),
-        help_text=_('JSON ánh xạ đuôi file sang mã ngôn ngữ CSOJ, ví dụ {".cpp": "CPP20", ".py": "PY3"}.'),
+        help_text=_('JSON ánh xạ đuôi file sang mã ngôn ngữ CSOJ, ví dụ {".cpp": "CPP14", ".py": "PY3"}.'),
     )
     selected_judges = models.ManyToManyField(
         'judge.Judge',
