@@ -67,24 +67,31 @@
                 <span class="TLE" style="padding: 2px 8px; border-radius: 3px; font-weight: bold;"><i class="fa fa-pencil"></i> {{ _('Nháp (DRAFT)') }}</span>
             {% endif %}
             &nbsp;|&nbsp;
-            <strong>{{ _('Ngày thi:') }}</strong> {{ exam.exam_date|date("Y-m-d") if exam.exam_date else '—' }}
+            <strong>{{ _('Ngày thi:') }}</strong> {{ exam.exam_date.strftime("%Y-%m-%d") if exam.exam_date else '—' }}
             &nbsp;|&nbsp;
             <strong>{{ _('Tự động xử lý freopen:') }}</strong> {{ _('Bật') if exam.auto_strip_freopen else _('Tắt') }}
         </div>
         <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-            <form method="post" action="{{ url('offline_judge:exam_toggle_status', exam.pk) }}" style="display: inline-flex; gap: 6px; align-items: center;">
-                {% csrf_token %}
-                {% if exam.is_locked %}
+            {% if exam.is_locked %}
+                <form method="post" action="{{ url('offline_judge:exam_toggle_status', exam.pk) }}" style="display: inline;">
+                    {% csrf_token %}
                     <input type="hidden" name="status" value="GRADING">
                     <button type="submit" class="button"><i class="fa fa-unlock"></i> {{ _('Mở khóa (về Đang chấm)') }}</button>
-                {% else %}
-                    {% if exam.status == 'DRAFT' %}
-                        <button type="submit" name="status" value="GRADING" class="button"><i class="fa fa-play"></i> {{ _('Chuyển sang Đang chấm') }}</button>
-                    {% endif %}
-                    <button type="submit" name="status" value="LOCKED" class="button" onclick="return confirm('Khóa kỳ thi sẽ ngăn mọi chỉnh sửa và chấm lại. Tiếp tục?');"><i class="fa fa-lock"></i> {{ _('Chốt & Khóa kỳ thi') }}</button>
+                </form>
+            {% else %}
+                {% if exam.status == 'DRAFT' %}
+                    <form method="post" action="{{ url('offline_judge:exam_toggle_status', exam.pk) }}" style="display: inline;">
+                        {% csrf_token %}
+                        <input type="hidden" name="status" value="GRADING">
+                        <button type="submit" class="button"><i class="fa fa-play"></i> {{ _('Chuyển sang Đang chấm') }}</button>
+                    </form>
                 {% endif %}
-            </form>
-            {% if not exam.is_locked %}
+                <form method="post" action="{{ url('offline_judge:exam_toggle_status', exam.pk) }}" style="display: inline;"
+                      onsubmit="return confirm('Khóa kỳ thi sẽ ngăn mọi chỉnh sửa và chấm lại. Tiếp tục?');">
+                    {% csrf_token %}
+                    <input type="hidden" name="status" value="LOCKED">
+                    <button type="submit" class="button"><i class="fa fa-lock"></i> {{ _('Chốt & Khóa kỳ thi') }}</button>
+                </form>
                 <a href="{{ url('offline_judge:exam_edit', exam.pk) }}" class="button"><i class="fa fa-pencil"></i> {{ _('Sửa cấu hình') }}</a>
                 <a href="{{ url('offline_judge:exam_delete', exam.pk) }}" class="button"><i class="fa fa-trash"></i> {{ _('Xóa') }}</a>
             {% endif %}

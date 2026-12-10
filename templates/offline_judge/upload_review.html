@@ -276,7 +276,7 @@
                             <i class="fa fa-trash"></i> {{ _('Xóa các dòng đã chọn') }}
                         </button>
                         {% if counts.error > 0 %}
-                            <button type="submit" name="delete_all_errors" value="1" class="button"
+                            <button type="submit" form="delete-all-errors-form" class="button"
                                     onclick="return confirm('Xóa toàn bộ {{ counts.error }} file rỗng/lỗi chưa chấm?');">
                                 <i class="fa fa-broom fa-eraser"></i> {{ _('Xóa toàn bộ file rỗng/lỗi') }} ({{ counts.error }})
                             </button>
@@ -423,6 +423,12 @@
 
         {# Separate forms outside bulk-delete-form to avoid nested <form> tags #}
         {% if not exam.is_locked %}
+            {% if counts.error > 0 %}
+                <form id="delete-all-errors-form" method="post" action="{{ url('offline_judge:submission_delete', exam.pk) }}" style="display: none;">
+                    {% csrf_token %}
+                    <input type="hidden" name="delete_all_errors" value="1">
+                </form>
+            {% endif %}
             {% for sub in submissions %}
                 {% if sub.match_status == 'DUPLICATE' %}
                     <form id="primary-form-{{ sub.pk }}" method="post" action="{{ url('offline_judge:submission_select_primary', exam.pk, sub.pk) }}" style="display: none;">

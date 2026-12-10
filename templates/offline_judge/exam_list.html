@@ -65,7 +65,7 @@
                                     <div style="font-size: 0.85em; opacity: 0.75;">{{ item.description[:100] }}{% if item.description|length > 100 %}...{% endif %}</div>
                                 {% endif %}
                             </td>
-                            <td>{{ item.exam_date|date("Y-m-d") if item.exam_date else '—' }}</td>
+                            <td>{{ item.exam_date.strftime("%Y-%m-%d") if item.exam_date else '—' }}</td>
                             <td>
                                 {% if item.status == 'LOCKED' %}
                                     <span class="CE" style="padding: 2px 8px; border-radius: 3px; font-weight: bold;"><i class="fa fa-lock"></i> {{ _('Đã khóa') }}</span>
