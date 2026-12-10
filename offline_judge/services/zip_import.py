@@ -434,6 +434,14 @@ def import_exam_zip(exam: OfflineExam, uploaded_file, skip_judged: bool = True):
                         stats['skipped_existing'] += 1
                         continue
 
+                    new_ep_id = exam_problem.pk if exam_problem else None
+                    new_lang_id = language.pk if language else None
+                    content_or_target_changed = (
+                        existing.source_code != source_text
+                        or existing.exam_problem_id != new_ep_id
+                        or existing.language_id != new_lang_id
+                    )
+
                     existing.file_path = real_dest
                     existing.source_code = source_text
                     existing.language = language
@@ -441,12 +449,15 @@ def import_exam_zip(exam: OfflineExam, uploaded_file, skip_judged: bool = True):
                     existing.match_status = match_status
                     existing.error_note = error_note_str
                     existing.is_active = is_active
-                    existing.save(
-                        update_fields=[
-                            'file_path', 'source_code', 'language', 'exam_problem',
-                            'match_status', 'error_note', 'is_active', 'updated_at',
-                        ]
-                    )
+                    update_fields = [
+                        'file_path', 'source_code', 'language', 'exam_problem',
+                        'match_status', 'error_note', 'is_active', 'updated_at',
+                    ]
+                    if content_or_target_changed and (existing.dmoj_submission_id is not None or existing.score != 0.0):
+                        existing.dmoj_submission = None
+                        existing.score = 0.0
+                        update_fields.extend(['dmoj_submission', 'score'])
+                    existing.save(update_fields=update_fields)
                     stats['submissions_updated'] += 1
                     if exam_problem:
                         affected_pairs.add((student.pk, exam_problem.pk))
@@ -494,6 +505,7 @@ def remap_single_submission(
         raise ZipImportError('Kỳ thi đang bị khóa (LOCKED).')
 
     old_ep_id = sub.exam_problem_id
+    old_lang_id = sub.language_id
 
     if exam_problem_id is not None:
         if exam_problem_id == '' or exam_problem_id == 0:
@@ -530,8 +542,20 @@ def remap_single_submission(
         sub.is_active = True
         sub.error_note = check_language_allowed_on_problem(sub.exam_problem, sub.language)[:255]
 
+    update_fields = ['exam_problem', 'language', 'match_status', 'error_note', 'is_active', 'updated_at']
+    target_changed = (
+        sub.exam_problem_id != old_ep_id
+        or sub.language_id != old_lang_id
+        or sub.match_status == OfflineSubmission.MATCH_EMPTY_OR_ERROR
+    )
+    if target_changed and (sub.dmoj_submission_id is not None or sub.score != 0.0):
+        # Clear stale judging result; historical records remain intact in OfflineJudgeHistory
+        sub.dmoj_submission = None
+        sub.score = 0.0
+        update_fields.extend(['dmoj_submission', 'score'])
+
     with transaction.atomic():
-        sub.save(update_fields=['exam_problem', 'language', 'match_status', 'error_note', 'is_active', 'updated_at'])
+        sub.save(update_fields=update_fields)
         if old_ep_id and old_ep_id != sub.exam_problem_id:
             reconcile_student_problem_duplicates(exam, sub.student_id, old_ep_id)
         if sub.exam_problem_id:
@@ -572,7 +596,12 @@ def batch_remap_submissions(exam: OfflineExam, source_stem: str, target_exam_pro
                 sub.match_status = OfflineSubmission.MATCH_MATCHED
                 sub.is_active = True
                 sub.error_note = check_language_allowed_on_problem(target_exam_problem, sub.language)[:255]
-            sub.save(update_fields=['exam_problem', 'match_status', 'error_note', 'is_active', 'updated_at'])
+            update_fields = ['exam_problem', 'match_status', 'error_note', 'is_active', 'updated_at']
+            if old_ep_id != target_exam_problem.pk and (sub.dmoj_submission_id is not None or sub.score != 0.0):
+                sub.dmoj_submission = None
+                sub.score = 0.0
+                update_fields.extend(['dmoj_submission', 'score'])
+            sub.save(update_fields=update_fields)
             updated += 1
             if old_ep_id:
                 affected_pairs.add((sub.student_id, old_ep_id))

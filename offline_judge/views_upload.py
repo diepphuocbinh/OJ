@@ -197,6 +197,7 @@ class SubmissionInlineRemapView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk, sub_pk):
         exam = get_object_or_404(OfflineExam, pk=pk)
         sub = get_object_or_404(OfflineSubmission, pk=sub_pk, exam=exam)
+        had_dmoj = sub.dmoj_submission_id is not None
         ep_id = request.POST.get('exam_problem')
         lang_id = request.POST.get('language')
 
@@ -208,6 +209,7 @@ class SubmissionInlineRemapView(OfflineJudgeAccessMixin, View):
             messages.error(request, str(exc))
             return _redirect_back_to_review(request, exam.pk)
 
+        result_cleared = had_dmoj and updated_sub.dmoj_submission_id is None
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return JsonResponse({
                 'ok': True,
@@ -218,10 +220,14 @@ class SubmissionInlineRemapView(OfflineJudgeAccessMixin, View):
                 'error_note': updated_sub.error_note,
                 'exam_problem_id': updated_sub.exam_problem_id,
                 'language_id': updated_sub.language_id,
+                'result_cleared': result_cleared,
                 'counts': _get_exam_review_counts(exam),
             })
 
-        messages.success(request, _('Đã cập nhật ánh xạ cho file "%(name)s".') % {'name': updated_sub.original_filename})
+        msg = _('Đã cập nhật ánh xạ cho file "%(name)s".') % {'name': updated_sub.original_filename}
+        if result_cleared:
+            msg += ' ' + _('Đã gỡ kết quả chấm cũ để chờ chấm lại theo cấu hình mới.')
+        messages.success(request, msg)
         return _redirect_back_to_review(request, exam.pk)
 
 

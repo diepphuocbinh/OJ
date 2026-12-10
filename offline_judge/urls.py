@@ -37,6 +37,7 @@ urlpatterns = [
     path('<int:pk>/grading/', views_grading.ExamGradingDashboardView.as_view(), name='exam_grading'),
     path('<int:pk>/grading/progress/', views_grading.ExamGradingProgressAjaxView.as_view(), name='exam_grading_progress'),
     path('<int:pk>/grading/judge-all/', views_grading.ExamJudgeAllView.as_view(), name='exam_judge_all'),
+    path('<int:pk>/grading/recover-queued/', views_grading.ExamRecoverQueuedView.as_view(), name='exam_recover_queued'),
     path('<int:pk>/grading/rejudge-problem/', views_grading.ExamRejudgeProblemView.as_view(), name='exam_rejudge_problem'),
     path('<int:pk>/grading/recalculate/', views_grading.ExamRecalculateScoresView.as_view(), name='exam_recalculate'),
     path(

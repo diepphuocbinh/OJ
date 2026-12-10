@@ -145,6 +145,13 @@
                     }
                 }
 
+                if (s.queued > 0) {
+                    $('#btn-recover-queued-form').show();
+                    $('#p-queued-btn-cnt').text(s.queued);
+                } else {
+                    $('#btn-recover-queued-form').hide();
+                }
+
                 if (s.in_progress > 0) {
                     $('#poll-indicator').html('<i class="fa fa-spinner fa-pulse"></i> Đang tự động cập nhật mỗi 2 giây (' + s.in_progress + ' bài đang chấm)...');
                     schedulePoll();
@@ -278,6 +285,14 @@
                             <i class="fa fa-repeat"></i> {{ _('Chấm lại toàn bộ') }}
                         </button>
                     </form>
+                    <form id="btn-recover-queued-form" method="post" action="{{ url('offline_judge:exam_recover_queued', exam.pk) }}"
+                          style="display: {% if summary.queued > 0 %}inline{% else %}none{% endif %};"
+                          onsubmit="return confirm('Hủy và đẩy chấm lại tất cả các bài đang kẹt ở trạng thái chờ (QU)? Chỉ dùng nếu bài chờ quá lâu hoặc sau khi restart dịch vụ.');">
+                        {% csrf_token %}
+                        <button type="submit" class="button" title="{{ _('Dùng để phục hồi các bài bị kẹt ở hàng đợi QU') }}">
+                            <i class="fa fa-life-ring"></i> {{ _('Đẩy lại bài kẹt QU') }} (<span id="p-queued-btn-cnt">{{ summary.queued }}</span>)
+                        </button>
+                    </form>
                 </div>
 
                 <form method="post" action="{{ url('offline_judge:exam_rejudge_problem', exam.pk) }}" class="oj-flex">
@@ -393,7 +408,15 @@
                                     <strong>{{ sub.score|floatformat(-3) }}</strong> / {{ sub.exam_problem.max_points|floatformat(-2) }}
                                     <div style="font-size: 0.8em; opacity: 0.75;">
                                         {{ dmoj.case_points|floatformat(-3) }} / {{ dmoj.case_total|floatformat(0) }} test
-                                    </div>
+                                        <form id="btn-recover-queued-form" method="post" action="{{ url('offline_judge:exam_recover_queued', exam.pk) }}"
+                          style="display: {% if summary.queued > 0 %}inline{% else %}none{% endif %};"
+                          onsubmit="return confirm('Hủy và đẩy chấm lại tất cả các bài đang kẹt ở trạng thái chờ (QU)? Chỉ dùng nếu bài chờ quá lâu hoặc sau khi restart dịch vụ.');">
+                        {% csrf_token %}
+                        <button type="submit" class="button" title="{{ _('Dùng để phục hồi các bài bị kẹt ở hàng đợi QU') }}">
+                            <i class="fa fa-life-ring"></i> {{ _('Đẩy lại bài kẹt QU') }} (<span id="p-queued-btn-cnt">{{ summary.queued }}</span>)
+                        </button>
+                    </form>
+                </div>
                                 {% elif dmoj %}
                                     <i class="fa fa-spinner fa-pulse"></i>
                                 {% else %}
@@ -405,7 +428,15 @@
                                     {{ '%.3f'|format(dmoj.time) }}s
                                     <div style="font-size: 0.82em; opacity: 0.75;">
                                         {{ '%.2f'|format(dmoj.memory / 1024.0) if dmoj.memory is not none else '—' }} MB
-                                    </div>
+                                        <form id="btn-recover-queued-form" method="post" action="{{ url('offline_judge:exam_recover_queued', exam.pk) }}"
+                          style="display: {% if summary.queued > 0 %}inline{% else %}none{% endif %};"
+                          onsubmit="return confirm('Hủy và đẩy chấm lại tất cả các bài đang kẹt ở trạng thái chờ (QU)? Chỉ dùng nếu bài chờ quá lâu hoặc sau khi restart dịch vụ.');">
+                        {% csrf_token %}
+                        <button type="submit" class="button" title="{{ _('Dùng để phục hồi các bài bị kẹt ở hàng đợi QU') }}">
+                            <i class="fa fa-life-ring"></i> {{ _('Đẩy lại bài kẹt QU') }} (<span id="p-queued-btn-cnt">{{ summary.queued }}</span>)
+                        </button>
+                    </form>
+                </div>
                                 {% else %}
                                     —
                                 {% endif %}

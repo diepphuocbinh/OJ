@@ -104,21 +104,48 @@ def prepare_source_for_judging(off_sub: OfflineSubmission):
 
 def get_exam_judge_routing(exam: OfflineExam):
     """
-    Compute (judge_id, extra_banned_judges, online_count) for routing submissions
-    to `exam.selected_judges` using bridged's native `judge-id` & `banned-judges`.
+    Compute (judge_id, extra_banned_judges, online_count, unavailable_reason) for routing
+    submissions to `exam.selected_judges` using bridged's native `judge-id` & `banned-judges`.
+    Never routes to blocked or disabled judges.
     """
-    selected_qs = exam.selected_judges.filter(is_blocked=False)
-    selected_names = list(selected_qs.values_list('name', flat=True))
-    if selected_names:
+    all_selected = list(exam.selected_judges.all())
+    if all_selected:
+        eligible = [j for j in all_selected if not j.is_blocked and not j.is_disabled]
+        online_eligible = [j for j in eligible if j.online]
+        eligible_names = [j.name for j in eligible]
+
+        if not online_eligible:
+            details = []
+            for j in all_selected:
+                if j.is_blocked:
+                    details.append(f'{j.name} (Blocked)')
+                elif j.is_disabled:
+                    details.append(f'{j.name} (Disabled)')
+                elif not j.online:
+                    details.append(f'{j.name} (Offline)')
+            reason = (
+                'Không thể đẩy chấm: không có máy chấm được chỉ định nào đang khả dụng (Online & chưa bị tắt). '
+                f'Trạng thái hiện tại: {", ".join(details)}. '
+                'Vui lòng bật lại máy chấm hoặc chọn máy chấm khác trong Cấu hình kỳ thi.'
+            )
+            return None, None, 0, reason
+
         extra_banned = list(
-            Judge.objects.exclude(name__in=selected_names).values_list('name', flat=True)
+            Judge.objects.exclude(name__in=eligible_names).values_list('name', flat=True)
         )
-        judge_id = selected_names[0] if len(selected_names) == 1 else None
-        online_count = selected_qs.filter(online=True, is_disabled=False).count()
-        return judge_id, extra_banned, online_count
+        # Only pin judge_id when exactly 1 eligible (non-disabled, non-blocked) judge is active
+        judge_id = eligible_names[0] if len(eligible_names) == 1 else None
+        return judge_id, extra_banned, len(online_eligible), ''
 
     online_count = Judge.objects.filter(online=True, is_blocked=False, is_disabled=False).count()
-    return None, None, online_count
+    if online_count == 0:
+        return (
+            None,
+            None,
+            0,
+            'Không thể đẩy chấm: hiện không có máy chấm nào trên hệ thống đang Online và hoạt động.',
+        )
+    return None, None, online_count, ''
 
 
 def _dispatch_submission_ids_to_bridged(submission_ids, judge_id=None, extra_banned_judges=None):
@@ -173,7 +200,9 @@ def enqueue_offline_submissions(
         return {'queued': 0, 'skipped': skipped, 'dispatched_async': False, 'online_judges': 0}
 
     bot_profile = get_offline_bot_profile()
-    judge_id, extra_banned, online_count = get_exam_judge_routing(exam)
+    judge_id, extra_banned, online_count, unavailable_reason = get_exam_judge_routing(exam)
+    if online_count == 0:
+        raise GradingError(unavailable_reason)
 
     created_dmoj_ids = []
     with transaction.atomic():
@@ -213,25 +242,88 @@ def enqueue_offline_submissions(
             created_dmoj_ids.append(dmoj_sub.id)
 
     run_sync = sync_override if sync_override is not None else (len(created_dmoj_ids) <= SYNC_DISPATCH_THRESHOLD)
+    dispatch_mode = 'sync'
     if run_sync:
         _dispatch_submission_ids_to_bridged(created_dmoj_ids, judge_id=judge_id, extra_banned_judges=extra_banned)
         dispatched_async = False
     else:
-        t = threading.Thread(
-            target=_dispatch_submission_ids_to_bridged,
-            args=(created_dmoj_ids, judge_id, extra_banned),
-            daemon=True,
-            name=f'offline-judge-exam-{exam.pk}',
-        )
-        t.start()
         dispatched_async = True
+        try:
+            from offline_judge.tasks import dispatch_offline_submissions_task
+            dispatch_offline_submissions_task.delay(
+                created_dmoj_ids,
+                judge_id=judge_id,
+                extra_banned_judges=extra_banned,
+            )
+            dispatch_mode = 'celery'
+        except Exception:
+            logger.warning(
+                'Celery dispatch unavailable for exam %s, falling back to background thread',
+                exam.pk,
+                exc_info=True,
+            )
+            t = threading.Thread(
+                target=_dispatch_submission_ids_to_bridged,
+                args=(created_dmoj_ids, judge_id, extra_banned),
+                daemon=True,
+                name=f'offline-judge-exam-{exam.pk}',
+            )
+            t.start()
+            dispatch_mode = 'thread_fallback'
 
     return {
         'queued': len(created_dmoj_ids),
         'skipped': skipped,
         'dispatched_async': dispatched_async,
+        'dispatch_mode': dispatch_mode,
         'online_judges': online_count,
     }
+
+
+def recover_stuck_queued_submissions(exam: OfflineExam, triggered_by=None):
+    """
+    Abort and re-enqueue all OfflineSubmissions in `exam` currently stuck in `QU`
+    (e.g. after a web worker/bridged restart or judge routing change).
+    """
+    if exam.is_locked:
+        raise GradingError('Kỳ thi đang bị khóa (LOCKED), không thể đẩy lại bài kẹt.')
+
+    # Verify eligible online judges exist before aborting anything
+    _jid, _banned, online_count, unavailable_reason = get_exam_judge_routing(exam)
+    if online_count == 0:
+        raise GradingError(unavailable_reason)
+
+    stuck_subs = list(
+        OfflineSubmission.objects.filter(
+            exam=exam,
+            is_active=True,
+            match_status=OfflineSubmission.MATCH_MATCHED,
+            exam_problem__isnull=False,
+            language__isnull=False,
+            dmoj_submission__status='QU',
+        ).select_related(
+            'exam', 'exam_problem', 'exam_problem__problem',
+            'exam_problem__problem__data_files', 'language', 'dmoj_submission',
+        )
+    )
+    if not stuck_subs:
+        return {'queued': 0, 'skipped': 0, 'dispatched_async': False, 'dispatch_mode': 'sync', 'online_judges': online_count}
+
+    # Best-effort abort old QU submissions on bridged so they don't remain orphaned in bridged's queue
+    for off_sub in stuck_subs:
+        old_dmoj = off_sub.dmoj_submission
+        if old_dmoj and old_dmoj.status == 'QU':
+            try:
+                old_dmoj.abort()
+            except Exception:
+                Submission.objects.filter(pk=old_dmoj.pk, status='QU').update(status='AB', result='AB', points=0)
+
+    return enqueue_offline_submissions(
+        exam,
+        stuck_subs,
+        action=OfflineJudgeHistory.ACTION_REJUDGE_PROBLEM,
+        triggered_by=triggered_by,
+    )
 
 
 def sync_exam_results(exam: OfflineExam):

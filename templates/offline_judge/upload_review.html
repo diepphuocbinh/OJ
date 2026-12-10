@@ -98,6 +98,9 @@
 
                         $tr.find('.error-note-cell').text(resp.error_note || '—');
                         $tr.toggleClass('oj-row-inactive', !resp.is_active);
+                        if (resp.result_cleared) {
+                            $tr.find('.dmoj-sub-badge').html('<span style="color: #b45309;">(Cần chấm lại)</span>');
+                        }
                         if (resp.counts) {
                             $('#cnt-total').text(resp.counts.total);
                             $('#cnt-matched').text(resp.counts.matched);
@@ -317,11 +320,13 @@
                                 <td style="text-align: left;">
                                     <code>{{ sub.original_filename }}</code>
                                     {% if sub.dmoj_submission_id %}
-                                        <div style="font-size: 0.8em;">
+                                        <div class="dmoj-sub-badge" style="font-size: 0.8em;">
                                             <a href="{{ url('submission_status', sub.dmoj_submission_id) }}" target="_blank">
                                                 #{{ sub.dmoj_submission_id }} ({{ sub.dmoj_submission.short_status }})
                                             </a>
                                         </div>
+                                    {% else %}
+                                        <div class="dmoj-sub-badge" style="font-size: 0.8em;"></div>
                                     {% endif %}
                                 </td>
                                 <td>

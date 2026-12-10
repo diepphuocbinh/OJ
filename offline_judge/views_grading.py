@@ -15,6 +15,7 @@ from offline_judge.services.grading import (
     enqueue_offline_submissions,
     get_exam_grading_summary,
     recalculate_exam_scores,
+    recover_stuck_queued_submissions,
     sync_exam_results,
 )
 
@@ -249,12 +250,29 @@ class ExamJudgeAllView(OfflineJudgeAccessMixin, View):
             messages.error(request, str(exc))
         else:
             msg = _('Đã đưa %(cnt)d bài nộp vào hàng đợi chấm CSOJ.') % {'cnt': result['queued']}
-            if result['dispatched_async']:
+            if result.get('dispatch_mode') == 'celery':
+                msg += ' ' + _('(Đang đẩy qua Celery worker, tiến độ sẽ tự cập nhật bên dưới.)')
+            elif result['dispatched_async']:
                 msg += ' ' + _('(Đang đẩy theo nền, tiến độ sẽ tự cập nhật bên dưới.)')
-            if result['online_judges'] == 0:
-                messages.warning(request, msg + ' ' + _('Cảnh báo: hiện không có máy chấm được chỉ định nào đang Online!'))
+            messages.success(request, msg)
+        return _redirect_back_to_grading(request, exam.pk)
+
+
+class ExamRecoverQueuedView(OfflineJudgeAccessMixin, View):
+    def post(self, request, pk):
+        exam = get_object_or_404(OfflineExam, pk=pk)
+        try:
+            result = recover_stuck_queued_submissions(exam, triggered_by=request.user)
+        except GradingError as exc:
+            messages.error(request, str(exc))
+        else:
+            if result['queued'] == 0:
+                messages.info(request, _('Hiện không có bài nộp nào đang ở trạng thái chờ (QU).'))
             else:
-                messages.success(request, msg)
+                messages.success(
+                    request,
+                    _('Đã hủy và đẩy chấm lại %(cnt)d bài bị kẹt ở trạng thái chờ (QU).') % {'cnt': result['queued']},
+                )
         return _redirect_back_to_grading(request, exam.pk)
 
 

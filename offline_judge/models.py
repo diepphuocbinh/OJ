@@ -350,6 +350,11 @@ class OfflineSubmission(models.Model):
         sub = dmoj_sub or self.dmoj_submission
         if sub is None or self.exam_problem is None:
             return 0.0
+        # Guard against stale links if problem or language ever diverges
+        if sub.problem_id != self.exam_problem.problem_id:
+            return 0.0
+        if self.language_id and sub.language_id != self.language_id:
+            return 0.0
         if not sub.is_graded or sub.status in ('CE', 'IE', 'AB'):
             return 0.0
         case_total = sub.case_total or 0.0
