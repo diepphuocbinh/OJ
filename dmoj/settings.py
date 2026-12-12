@@ -445,6 +445,14 @@ else:
                         'offline_judge.OfflineJudgeHistory',
                     ],
                 },
+                {
+                    'model': 'official_contest.OfficialContestConfig',
+                    'icon': 'fa-shield',
+                    'children': [
+                        'official_contest.OfficialContestParticipant',
+                        'official_contest.OfficialContestAuditLog',
+                    ],
+                },
             ],
             'dashboard': {
                 'breadcrumbs': True,
@@ -457,6 +465,7 @@ INSTALLED_APPS += (
     'judge',
     'urlshortener',
     'offline_judge',
+    'official_contest',
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.flatpages',
@@ -500,6 +509,7 @@ MIDDLEWARE = (
     'impersonate.middleware.ImpersonateMiddleware',
     'judge.middleware.DMOJImpersonationMiddleware',
     'judge.middleware.ContestMiddleware',
+    'official_contest.middleware.OfficialExamLockdownMiddleware',
     'django.contrib.flatpages.middleware.FlatpageFallbackMiddleware',
     'judge.social_auth.SocialAuthExceptionMiddleware',
     'django.contrib.redirects.middleware.RedirectFallbackMiddleware',
