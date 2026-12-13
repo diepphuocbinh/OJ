@@ -17,6 +17,7 @@ from offline_judge.models import (
     OfflineExam,
     OfflineExamPackageLog,
     OfflineExamPaper,
+    OfflineExamPaperDefaults,
     OfflineExamProblem,
 )
 from offline_judge.services.document_builder import (
@@ -26,6 +27,11 @@ from offline_judge.services.document_builder import (
     encrypt_pdf_file,
     format_vn_points,
     format_vn_time,
+)
+from offline_judge.services.progress_store import (
+    delete_shared_progress,
+    get_shared_progress,
+    set_shared_progress,
 )
 
 SAFE_NAME_RE = re.compile(r'[^A-Za-z0-9._-]+')
@@ -40,21 +46,18 @@ def progress_cache_key(exam_id: int) -> str:
 
 
 def set_build_progress(exam_id: int, percent: int, stage: str, status: str = 'RUNNING', message: str = ''):
-    cache.set(
+    return set_shared_progress(
         progress_cache_key(exam_id),
-        {
-            'percent': max(0, min(100, int(percent))),
-            'stage': stage,
-            'status': status,
-            'message': message,
-            'ts': int(time.time()),
-        },
-        PROGRESS_CACHE_TTL,
+        percent=percent,
+        stage=stage,
+        status=status,
+        message=message,
+        ttl=PROGRESS_CACHE_TTL,
     )
 
 
 def get_build_progress(exam_id: int):
-    return cache.get(progress_cache_key(exam_id))
+    return get_shared_progress(progress_cache_key(exam_id))
 
 
 def sanitize_safe_name(raw: str, fallback: str = 'item', max_len: int = 80) -> str:
@@ -460,7 +463,7 @@ def purge_exam_packages(exam: OfflineExam) -> bool:
                 'updated_at',
             ]
         )
-    cache.delete(progress_cache_key(exam.pk))
+    delete_shared_progress(progress_cache_key(exam.pk))
     return existed
 
 
@@ -478,7 +481,10 @@ def build_exam_package(exam_id: int, actor_id=None, zip_password: str = ''):
 
     User = get_user_model()
     exam = OfflineExam.objects.get(pk=exam_id)
-    paper, _ = OfflineExamPaper.objects.get_or_create(exam=exam)
+    paper, _created = OfflineExamPaper.objects.get_or_create(
+        exam=exam,
+        defaults=OfflineExamPaperDefaults.get_solo().to_paper_defaults(exam),
+    )
     actor = User.objects.filter(pk=actor_id).first() if actor_id else None
 
     # Clean up old expired packages from other exams

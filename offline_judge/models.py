@@ -575,6 +575,136 @@ DEFAULT_VOI_FOOTER_NOTES = (
 )
 
 
+class OfflineExamPaperDefaults(models.Model):
+    """
+    Singleton backend configuration storing default VOI exam header, notes,
+    watermark, and packaging options used when creating any new OfflineExamPaper.
+    """
+
+    governing_org = models.CharField(
+        max_length=255,
+        default='SỞ GIÁO DỤC VÀ ĐÀO TẠO',
+        verbose_name=_('Đơn vị chủ quản mặc định'),
+        help_text=_('VD: SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HỒ CHÍ MINH hoặc BỘ GIÁO DỤC VÀ ĐÀO TẠO.'),
+    )
+    subordinate_org = models.CharField(
+        max_length=255,
+        default='ĐỀ THI CHÍNH THỨC',
+        verbose_name=_('Đơn vị trực thuộc / Nhãn đề mặc định'),
+        help_text=_('VD: TRƯỜNG THPT CHUYÊN NTMK hoặc ĐỀ THI CHÍNH THỨC.'),
+    )
+    exam_title = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name=_('Tiêu đề kỳ thi mặc định (dòng 1)'),
+        help_text=_('Để trống nếu muốn tự động lấy theo tên kỳ thi vừa tạo.'),
+    )
+    exam_subtitle = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name=_('Tiêu đề phụ / Năm học mặc định (dòng 2)'),
+        help_text=_('VD: TRUNG HỌC PHỔ THÔNG NĂM HỌC 2026 - 2027.'),
+    )
+    subject_name = models.CharField(
+        max_length=100,
+        default='TIN HỌC',
+        verbose_name=_('Môn thi mặc định'),
+    )
+    duration_text = models.CharField(
+        max_length=150,
+        default='180 phút (không kể thời gian giao đề)',
+        verbose_name=_('Thời gian làm bài mặc định'),
+    )
+    exam_date_label = models.CharField(
+        max_length=150,
+        blank=True,
+        default='',
+        verbose_name=_('Nhãn ngày thi mặc định'),
+        help_text=_('Để trống để tự động lấy theo Ngày thi của từng kỳ thi.'),
+    )
+    general_notes = models.TextField(
+        blank=True,
+        default=DEFAULT_VOI_GENERAL_NOTES,
+        verbose_name=_('Lưu ý chung mặc định dưới bảng Tổng quan'),
+    )
+    footer_notes = models.TextField(
+        blank=True,
+        default=DEFAULT_VOI_FOOTER_NOTES,
+        verbose_name=_('Ghi chú cuối đề mặc định'),
+    )
+    pdf_watermark_text = models.CharField(
+        max_length=150,
+        blank=True,
+        default='',
+        verbose_name=_('Watermark PDF mặc định'),
+        help_text=_('Để trống nếu mặc định không đóng dấu mờ.'),
+    )
+    include_editorial = models.BooleanField(
+        default=True,
+        verbose_name=_('Mặc định đóng gói kèm Đáp án & Hướng dẫn giải'),
+    )
+    include_reference_code = models.BooleanField(
+        default=True,
+        verbose_name=_('Mặc định đóng gói thư mục Code chuẩn (02_Code_Chuan)'),
+    )
+    sync_code_freopen = models.BooleanField(
+        default=False,
+        verbose_name=_('Mặc định tự động chèn freopen vào Code chuẩn C/C++'),
+    )
+    include_testcases = models.BooleanField(
+        default=True,
+        verbose_name=_('Mặc định đóng gói thư mục Bộ test chuẩn (03_Bo_Test)'),
+    )
+    test_folder_prefix = models.CharField(
+        max_length=32,
+        default='Test',
+        verbose_name=_('Tiền tố thư mục từng test mặc định'),
+    )
+    test_index_digits = models.PositiveSmallIntegerField(
+        default=3,
+        verbose_name=_('Số chữ số đánh số test mặc định'),
+    )
+    updated_at = models.DateTimeField(auto_now=True, verbose_name=_('Cập nhật lần cuối'))
+
+    class Meta:
+        verbose_name = _('Mẫu mặc định đầu mục đề thi')
+        verbose_name_plural = _('Mẫu mặc định đầu mục đề thi')
+
+    def __str__(self):
+        return f'Mẫu mặc định đề thi ({self.governing_org} / {self.subordinate_org})'
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def get_solo(cls):
+        obj, _created = cls.objects.get_or_create(pk=1)
+        return obj
+
+    def to_paper_defaults(self, exam=None):
+        return {
+            'governing_org': self.governing_org,
+            'subordinate_org': self.subordinate_org,
+            'exam_title': self.exam_title or (exam.name if exam else ''),
+            'exam_subtitle': self.exam_subtitle,
+            'subject_name': self.subject_name,
+            'duration_text': self.duration_text,
+            'exam_date_label': self.exam_date_label,
+            'general_notes': self.general_notes,
+            'footer_notes': self.footer_notes,
+            'pdf_watermark_text': self.pdf_watermark_text,
+            'include_editorial': self.include_editorial,
+            'include_reference_code': self.include_reference_code,
+            'sync_code_freopen': self.sync_code_freopen,
+            'include_testcases': self.include_testcases,
+            'test_folder_prefix': self.test_folder_prefix,
+            'test_index_digits': self.test_index_digits,
+        }
+
+
 class OfflineExamPaper(models.Model):
     BUILD_IDLE = 'IDLE'
     BUILD_RUNNING = 'RUNNING'

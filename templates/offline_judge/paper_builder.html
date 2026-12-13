@@ -114,7 +114,12 @@
             var pollTimer = null;
 
             function pollBuildProgress() {
-                $.getJSON(progressUrl).done(function (data) {
+                $.ajax({
+                    url: progressUrl,
+                    method: 'GET',
+                    dataType: 'json',
+                    cache: false,
+                }).done(function (data) {
                     if (!data || !data.ok) return;
                     $('#pkg-progress-box').show();
                     var pct = Math.max(0, Math.min(100, parseInt(data.percent || 0, 10)));
@@ -125,17 +130,29 @@
                             clearInterval(pollTimer);
                             pollTimer = null;
                         }
+                        $('#pkg-progress-bar').css('width', '100%').text('100%');
+                        $('#pkg-progress-stage').text(
+                            data.status === 'SUCCESS'
+                                ? 'Đóng gói hoàn tất! Đang tự động tải lại danh sách file...'
+                                : (data.message || 'Đóng gói thất bại! Đang tải lại...')
+                        );
                         setTimeout(function () {
-                            window.location.reload();
-                        }, 600);
+                            window.location.replace(window.location.pathname + '?t=' + Date.now() + '#pkg-section');
+                        }, 450);
                     }
                 });
             }
 
             if (isRunning) {
                 pollBuildProgress();
-                pollTimer = setInterval(pollBuildProgress, 1500);
+                pollTimer = setInterval(pollBuildProgress, 1200);
             }
+
+            $('#btn-apply-defaults').on('click', function () {
+                if (confirm('Ghi đè các trường đầu mục & tùy chọn của đề thi này bằng mẫu mặc định trong Backend?')) {
+                    $('#form-apply-defaults').submit();
+                }
+            });
 
             // Quick preview of selected 100% AC submission
             $('.btn-preview-ac').on('click', function () {
@@ -233,12 +250,29 @@
         {% endif %}
     </div>
 
+    {# Hidden standalone form for 1-click apply backend defaults (avoid nested forms) #}
+    <form id="form-apply-defaults" method="post" action="{{ url('offline_judge:exam_paper_apply_defaults', exam.pk) }}" style="display: none;">
+        {% csrf_token %}
+    </form>
+
     {# === 2. EXAM HEADER & PROBLEM CONFIGURATION FORM === #}
     <form method="post" action="{{ url('offline_judge:exam_paper', exam.pk) }}">
         {% csrf_token %}
 
         <div class="oj-paper-section">
-            <h3><i class="fa fa-header"></i> {{ _('2. Cấu hình đầu mục & bố cục đề thi (Chuẩn VOI)') }}</h3>
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; border-bottom: 1px solid #eceff3; padding-bottom: 6px;">
+                <h3 style="margin: 0; border: none; padding: 0;"><i class="fa fa-header"></i> {{ _('2. Cấu hình đầu mục & bố cục đề thi (Chuẩn VOI)') }}</h3>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                    <button type="button" id="btn-apply-defaults" class="button" title="Nạp lại toàn bộ giá trị mặc định từ Backend">
+                        <i class="fa fa-magic"></i> {{ _('Áp dụng mẫu mặc định') }}
+                    </button>
+                    {% if request.user.is_staff or request.user.is_superuser %}
+                        <a href="{{ url('admin:offline_judge_offlineexampaperdefaults_changelist') }}" target="_blank" class="button" title="Chỉnh sửa giá trị mặc định cho mọi đề thi mới trong Django Admin">
+                            <i class="fa fa-sliders"></i> {{ _('Cấu hình mặc định (Backend)') }}
+                        </a>
+                    {% endif %}
+                </div>
+            </div>
             {% if paper_form.non_field_errors() %}
                 <div class="alert alert-danger">{{ paper_form.non_field_errors() }}</div>
             {% endif %}
@@ -416,7 +450,7 @@
     </form>
 
     {# === 4. BUILD & DOWNLOAD ENCRYPTED EXAM PACKAGE === #}
-    <div class="oj-paper-section" style="border-left: 4px solid #2980b9;">
+    <div id="pkg-section" class="oj-paper-section" style="border-left: 4px solid #2980b9;">
         <h3><i class="fa fa-archive"></i> {{ _('4. Đóng gói & Tải xuống Gói đề (Word + PDF + Code chuẩn + Bộ Test)') }}</h3>
 
         <form method="post" action="{{ url('offline_judge:exam_paper_build', exam.pk) }}" style="margin-bottom: 14px;">

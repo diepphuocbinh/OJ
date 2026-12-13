@@ -192,13 +192,16 @@ class ExamMossProgressAjaxView(OfflineJudgeAccessMixin, View):
     def get(self, request, pk):
         exam = get_accessible_exam_or_403(request, pk)
         prog = get_moss_progress(exam.pk) or {'status': 'IDLE', 'percent': 0, 'stage': '', 'message': ''}
-        return JsonResponse({
+        resp = JsonResponse({
             'ok': True,
             'status': prog.get('status', 'IDLE'),
             'percent': prog.get('percent', 0),
             'stage': prog.get('stage', ''),
             'message': prog.get('message', ''),
         })
+        resp['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+        resp['Pragma'] = 'no-cache'
+        return resp
 
 
 class ExamMossDeleteView(OfflineJudgeAccessMixin, View):

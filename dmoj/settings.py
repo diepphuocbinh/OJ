@@ -439,10 +439,14 @@ else:
                     'model': 'offline_judge.OfflineExam',
                     'icon': 'fa-graduation-cap',
                     'children': [
+                        'offline_judge.OfflineExamPaperDefaults',
+                        'offline_judge.OfflineExamPaper',
                         'offline_judge.OfflineExamProblem',
                         'offline_judge.OfflineStudent',
                         'offline_judge.OfflineSubmission',
                         'offline_judge.OfflineJudgeHistory',
+                        'offline_judge.OfflineExamMossResult',
+                        'offline_judge.OfflineExamPackageLog',
                     ],
                 },
                 {

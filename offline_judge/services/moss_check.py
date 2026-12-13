@@ -14,6 +14,11 @@ from offline_judge.models import (
     OfflineExamPackageLog,
     OfflineSubmission,
 )
+from offline_judge.services.progress_store import (
+    delete_shared_progress,
+    get_shared_progress,
+    set_shared_progress,
+)
 
 logger = logging.getLogger('offline_judge.moss')
 
@@ -26,25 +31,22 @@ def moss_progress_cache_key(exam_id: int) -> str:
 
 
 def set_moss_progress(exam_id: int, percent: int, stage: str, status: str = 'RUNNING', message: str = ''):
-    cache.set(
+    return set_shared_progress(
         moss_progress_cache_key(exam_id),
-        {
-            'percent': max(0, min(100, int(percent))),
-            'stage': stage,
-            'status': status,
-            'message': message,
-            'ts': int(time.time()),
-        },
-        MOSS_PROGRESS_TTL,
+        percent=percent,
+        stage=stage,
+        status=status,
+        message=message,
+        ttl=MOSS_PROGRESS_TTL,
     )
 
 
 def get_moss_progress(exam_id: int):
-    return cache.get(moss_progress_cache_key(exam_id))
+    return get_shared_progress(moss_progress_cache_key(exam_id))
 
 
 def clear_moss_progress(exam_id: int):
-    cache.delete(moss_progress_cache_key(exam_id))
+    delete_shared_progress(moss_progress_cache_key(exam_id))
 
 
 def resolve_moss_language_group(language) -> str:

@@ -60,7 +60,12 @@
             var pollTimer = null;
 
             function pollMoss() {
-                $.getJSON(progressUrl).done(function (data) {
+                $.ajax({
+                    url: progressUrl,
+                    method: 'GET',
+                    dataType: 'json',
+                    cache: false,
+                }).done(function (data) {
                     if (!data || !data.ok) return;
                     $('#moss-progress-box').show();
                     var pct = Math.max(0, Math.min(100, parseInt(data.percent || 0, 10)));
@@ -71,16 +76,17 @@
                             clearInterval(pollTimer);
                             pollTimer = null;
                         }
+                        $('#moss-progress-bar').css('width', '100%').text('100%');
                         setTimeout(function () {
-                            window.location.reload();
-                        }, 600);
+                            window.location.replace(window.location.pathname + '?t=' + Date.now());
+                        }, 450);
                     }
                 });
             }
 
             if (isRunning) {
                 pollMoss();
-                pollTimer = setInterval(pollMoss, 1500);
+                pollTimer = setInterval(pollMoss, 1200);
             }
         });
     </script>

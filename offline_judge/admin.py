@@ -1,4 +1,6 @@
 from django.contrib import admin
+from django.shortcuts import redirect
+from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 
 from offline_judge.models import (
@@ -6,6 +8,7 @@ from offline_judge.models import (
     OfflineExamMossResult,
     OfflineExamPackageLog,
     OfflineExamPaper,
+    OfflineExamPaperDefaults,
     OfflineExamProblem,
     OfflineJudgeHistory,
     OfflineStudent,
@@ -104,6 +107,52 @@ class OfflineJudgeHistoryAdmin(admin.ModelAdmin):
     )
     raw_id_fields = ('offline_submission', 'dmoj_submission', 'triggered_by')
     readonly_fields = ('created_at',)
+
+
+@admin.register(OfflineExamPaperDefaults)
+class OfflineExamPaperDefaultsAdmin(admin.ModelAdmin):
+    readonly_fields = ('updated_at',)
+    fieldsets = (
+        (_('Đầu mục đề thi chuẩn VOI'), {
+            'fields': (
+                'governing_org',
+                'subordinate_org',
+                'exam_title',
+                'exam_subtitle',
+                'subject_name',
+                'duration_text',
+                'exam_date_label',
+            ),
+        }),
+        (_('Ghi chú & Watermark'), {
+            'fields': (
+                'general_notes',
+                'footer_notes',
+                'pdf_watermark_text',
+            ),
+        }),
+        (_('Tùy chọn đóng gói mặc định'), {
+            'fields': (
+                'include_editorial',
+                'include_reference_code',
+                'sync_code_freopen',
+                'include_testcases',
+                'test_folder_prefix',
+                'test_index_digits',
+                'updated_at',
+            ),
+        }),
+    )
+
+    def has_add_permission(self, request):
+        return not OfflineExamPaperDefaults.objects.exists()
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def changelist_view(self, request, extra_context=None):
+        obj = OfflineExamPaperDefaults.get_solo()
+        return redirect(reverse('admin:offline_judge_offlineexampaperdefaults_change', args=[obj.pk]))
 
 
 @admin.register(OfflineExamPaper)

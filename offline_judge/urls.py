@@ -63,6 +63,7 @@ urlpatterns = [
     path('<int:pk>/cleanup-temp/', views_report.ExamCleanupTempView.as_view(), name='exam_cleanup_temp'),
     # Feature 5: Exam Paper Authoring (VOI Word/PDF) & Encrypted Test/AC Package Builder
     path('<int:pk>/paper/', views_paper.ExamPaperBuilderView.as_view(), name='exam_paper'),
+    path('<int:pk>/paper/apply-defaults/', views_paper.ExamPaperApplyDefaultsView.as_view(), name='exam_paper_apply_defaults'),
     path('<int:pk>/paper/build/', views_paper.ExamPaperBuildTriggerView.as_view(), name='exam_paper_build'),
     path('<int:pk>/paper/progress/', views_paper.ExamPaperBuildProgressAjaxView.as_view(), name='exam_paper_progress'),
     path(

@@ -19,6 +19,7 @@ from offline_judge.mixins import (
 from offline_judge.models import (
     OfflineExamPackageLog,
     OfflineExamPaper,
+    OfflineExamPaperDefaults,
     OfflineExamProblem,
 )
 from offline_judge.services.exam_packager import (
@@ -96,7 +97,7 @@ class ExamPaperBuilderView(ExamPackageAccessMixin, View):
         exam = get_accessible_exam_or_403(request, pk)
         paper, _created = OfflineExamPaper.objects.get_or_create(
             exam=exam,
-            defaults={'exam_title': exam.name},
+            defaults=OfflineExamPaperDefaults.get_solo().to_paper_defaults(exam),
         )
         paper_form = OfflineExamPaperForm(instance=paper)
         return self._render_page(request, exam, paper, paper_form)
@@ -105,7 +106,7 @@ class ExamPaperBuilderView(ExamPackageAccessMixin, View):
         exam = get_accessible_exam_or_403(request, pk)
         paper, _created = OfflineExamPaper.objects.get_or_create(
             exam=exam,
-            defaults={'exam_title': exam.name},
+            defaults=OfflineExamPaperDefaults.get_solo().to_paper_defaults(exam),
         )
         paper_form = OfflineExamPaperForm(request.POST, instance=paper)
         if not paper_form.is_valid():
@@ -222,7 +223,7 @@ class ExamPaperBuildTriggerView(ExamPackageAccessMixin, View):
         exam = get_accessible_exam_or_403(request, pk)
         paper, _created = OfflineExamPaper.objects.get_or_create(
             exam=exam,
-            defaults={'exam_title': exam.name},
+            defaults=OfflineExamPaperDefaults.get_solo().to_paper_defaults(exam),
         )
         if not exam.exam_problems.exists():
             messages.error(request, _('Kỳ thi chưa có bài tập nào. Hãy vào tab Cấu hình để thêm bài trước khi đóng gói.'))
@@ -281,6 +282,27 @@ class ExamPaperBuildTriggerView(ExamPackageAccessMixin, View):
         return redirect('offline_judge:exam_paper', pk=exam.pk)
 
 
+class ExamPaperApplyDefaultsView(ExamPackageAccessMixin, View):
+    """Apply backend OfflineExamPaperDefaults to this exam paper in one click."""
+
+    def post(self, request, pk):
+        exam = get_accessible_exam_or_403(request, pk)
+        defaults = OfflineExamPaperDefaults.get_solo().to_paper_defaults(exam)
+        paper, _created = OfflineExamPaper.objects.get_or_create(exam=exam, defaults=defaults)
+        for field_name, val in defaults.items():
+            setattr(paper, field_name, val)
+        paper.save(update_fields=list(defaults.keys()) + ['updated_at'])
+        log_exam_package_event(
+            exam=exam,
+            action=OfflineExamPackageLog.ACT_SAVE_PAPER,
+            actor=request.user,
+            request=request,
+            detail='Áp dụng mẫu đầu mục & tùy chọn mặc định từ cấu hình Backend.',
+        )
+        messages.success(request, _('Đã áp dụng mẫu đầu mục & tùy chọn mặc định từ Backend cho đề thi này.'))
+        return redirect('offline_judge:exam_paper', pk=exam.pk)
+
+
 class ExamPaperBuildProgressAjaxView(ExamPackageAccessMixin, View):
     def get(self, request, pk):
         exam = get_accessible_exam_or_403(request, pk)
@@ -288,17 +310,31 @@ class ExamPaperBuildProgressAjaxView(ExamPackageAccessMixin, View):
         prog = get_build_progress(exam.pk) or {}
         artifacts = _inspect_existing_artifacts(exam, paper) if paper else {}
 
-        status = prog.get('status') or (paper.last_build_status if paper else OfflineExamPaper.BUILD_IDLE)
-        return JsonResponse({
+        db_status = paper.last_build_status if paper else OfflineExamPaper.BUILD_IDLE
+        if db_status in (OfflineExamPaper.BUILD_SUCCESS, OfflineExamPaper.BUILD_FAILED):
+            status = db_status
+            percent = 100
+            stage = 'Hoàn tất đóng gói! Đang tải lại...' if db_status == OfflineExamPaper.BUILD_SUCCESS else 'Đóng gói thất bại'
+            message = paper.last_build_message if paper else ''
+        else:
+            status = prog.get('status') or db_status
+            percent = prog.get('percent', 100 if status in ('SUCCESS', 'FAILED') else 2)
+            stage = prog.get('stage') or (paper.last_build_message if paper else 'Đang đóng gói...')
+            message = prog.get('message') or (paper.last_build_message if paper else '')
+
+        resp = JsonResponse({
             'ok': True,
             'status': status,
-            'percent': prog.get('percent', 100 if status in ('SUCCESS', 'FAILED') else 0),
-            'stage': prog.get('stage', ''),
-            'message': prog.get('message') or (paper.last_build_message if paper else ''),
+            'percent': percent,
+            'stage': stage,
+            'message': message,
             'encrypted': bool(paper.last_full_zip_encrypted) if paper else False,
             'pdf_engine': paper.last_pdf_engine if paper else '',
             'artifacts': artifacts,
         })
+        resp['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+        resp['Pragma'] = 'no-cache'
+        return resp
 
 
 class ExamPaperDownloadView(ExamPackageAccessMixin, View):
