@@ -44,8 +44,11 @@ DANGEROUS_SINGLE_TAG_RE = re.compile(
 MD_IMAGE_RE = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
 HTML_IMAGE_RE = re.compile(r'<img\b[^>]*\bsrc=["\']([^"\']+)["\'][^>]*>', re.IGNORECASE)
 
-# DMOJ/VNOJ single-tilde inline math: ~expr~ (not ~~strikethrough~~)
-TILDE_MATH_RE = re.compile(r'(?<!~)~(?!~|\s)([^~\n]+?)(?<!\s|~)~(?!~)')
+# DMOJ/VNOJ single-tilde inline math: ~expr~ (not ~~strikethrough~~); tolerates leading/trailing spaces inside ~...~
+TILDE_MATH_RE = re.compile(r'(?<!~)~(?!~)([^~\n]+?)(?<!~)~(?!~)')
+# Markdown headings missing space after #: e.g. ##Sample input 1 -> ## Sample input 1
+MISSING_HEADING_SPACE_RE = re.compile(r'^(#{1,6})([^#\s])')
+SAFE_IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg'}
 
 # ReportLab Unicode fonts (full Vietnamese + math symbols)
 DEJAVU_FONT_DIR = '/usr/share/fonts/truetype/dejavu'
@@ -103,29 +106,66 @@ def _resolve_safe_local_image(raw_src: str):
     else:
         path_part = parsed.path or src
 
-    media_url = (getattr(settings, 'MEDIA_URL', '/media/') or '/media/').rstrip('/')
+    media_url = (getattr(settings, 'MEDIA_URL', '/media/') or '').rstrip('/')
     static_url = (getattr(settings, 'STATIC_URL', '/static/') or '/static/').rstrip('/')
     media_root = os.path.realpath(getattr(settings, 'MEDIA_ROOT', '') or '')
     static_root = os.path.realpath(getattr(settings, 'STATIC_ROOT', '') or '')
 
     candidate = None
     allowed_root = None
-    if media_url and path_part.startswith(media_url + '/') and media_root:
-        rel = path_part[len(media_url) + 1:].lstrip('/')
-        candidate = os.path.realpath(os.path.join(media_root, rel))
-        allowed_root = media_root
-    elif static_url and path_part.startswith(static_url + '/') and static_root:
+
+    # 1. Explicit STATIC_URL prefix (e.g. /static/...)
+    if static_url and path_part.startswith(static_url + '/') and static_root:
         rel = path_part[len(static_url) + 1:].lstrip('/')
         candidate = os.path.realpath(os.path.join(static_root, rel))
         allowed_root = static_root
+    # 2. Explicit non-root MEDIA_URL prefix (e.g. /media/...)
+    elif media_url and path_part.startswith(media_url + '/') and media_root:
+        rel = path_part[len(media_url) + 1:].lstrip('/')
+        candidate = os.path.realpath(os.path.join(media_root, rel))
+        allowed_root = media_root
+    # 3. Root MEDIA_URL == '/' (CSOJ Martor uploads at /martor/<uuid>.png -> /var/tmp/media/martor/<uuid>.png)
+    elif media_root and (
+        media_url == ''
+        or path_part.startswith('/martor/')
+        or path_part.startswith('/static-upload/')
+        or path_part.startswith('/media/')
+    ):
+        rel = path_part[7:] if path_part.startswith('/media/') else path_part.lstrip('/')
+        candidate = os.path.realpath(os.path.join(media_root, rel))
+        allowed_root = media_root
 
     if not candidate or not allowed_root:
         return None
     if not (candidate == allowed_root or candidate.startswith(allowed_root + os.sep)):
         return None
+    ext = os.path.splitext(candidate)[1].lower()
+    if ext not in SAFE_IMAGE_EXTENSIONS:
+        return None
     if os.path.isfile(candidate):
         return candidate
     return None
+
+
+def _clean_latex_math_expr(expr: str) -> str:
+    """Normalize Unicode math symbols and common operators inside LaTeX math for Pandoc OMML."""
+    s = (expr or '').strip()
+    if not s:
+        return ''
+    unicode_map = (
+        ('≠', r' \neq '),
+        ('≤', r' \leq '),
+        ('≥', r' \geq '),
+        ('×', r' \times '),
+        ('±', r' \pm '),
+        ('∞', r' \infty '),
+        ('·', r' \cdot '),
+    )
+    for src, dst in unicode_map:
+        s = s.replace(src, dst)
+    # Normalize bare min(/max(/gcd( -> \min(/\max(/\gcd(
+    s = re.sub(r'(?<!\\)\b(min|max|gcd|lcm|log)\s*\(', r'\\\1(', s)
+    return s.strip()
 
 
 def _sanitize_images_in_markdown(text: str) -> str:
@@ -183,6 +223,14 @@ def normalize_csoj_markdown(raw_text: str) -> str:
             out_lines.append(line)
             continue
 
+        # Normalize whitespace-only lines (e.g. tab-only lines) to true blank lines for Pandoc
+        if not line.strip():
+            out_lines.append('')
+            continue
+
+        # Normalize headings missing a space after '#' (e.g. "##Sample input 1" -> "## Sample input 1")
+        line = MISSING_HEADING_SPACE_RE.sub(r'\1 \2', line)
+
         # Convert ~...~ outside inline backticks `...`
         parts = re.split(r'(`[^`]+`)', line)
         converted = []
@@ -191,9 +239,14 @@ def normalize_csoj_markdown(raw_text: str) -> str:
                 converted.append(seg)
             else:
                 # Convert \( ... \) -> $...$ and \[ ... \] -> $$...$$
-                seg = re.sub(r'\\\((.+?)\\\)', r'$\1$', seg)
-                seg = re.sub(r'\\\[(.+?)\\\]', r'$$\1$$', seg)
-                seg = TILDE_MATH_RE.sub(lambda m: f'${m.group(1).strip()}$', seg)
+                seg = re.sub(r'\\\((.+?)\\\)', lambda m: f'${_clean_latex_math_expr(m.group(1))}$', seg)
+                seg = re.sub(r'\\\[(.+?)\\\]', lambda m: f'$${_clean_latex_math_expr(m.group(1))}$$', seg)
+
+                def _repl_tilde(m):
+                    inner = _clean_latex_math_expr(m.group(1))
+                    return f'${inner}$' if inner else m.group(0)
+
+                seg = TILDE_MATH_RE.sub(_repl_tilde, seg)
                 converted.append(seg)
         out_lines.append(''.join(converted))
 
@@ -584,7 +637,7 @@ def _append_voi_ending(doc: Document, paper, is_editorial: bool = False):
             if not s:
                 continue
             fp = doc.add_paragraph()
-            fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            fp.alignment = WD_ALIGN_PARAGRAPH.LEFT
             fp.paragraph_format.space_before = Pt(1)
             fp.paragraph_format.space_after = Pt(2)
             rf = fp.add_run(s)
@@ -593,8 +646,73 @@ def _append_voi_ending(doc: Document, paper, is_editorial: bool = False):
             rf.italic = True
 
 
+def _style_code_paragraph(paragraph):
+    """Apply crisp VOI monospace box styling (Courier New + subtle fill + border) to code paragraphs."""
+    pPr = paragraph._p.get_or_add_pPr()
+    shd = parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:color="auto" w:fill="F6F8FA"/>')
+    existing_shd = pPr.find(qn('w:shd'))
+    if existing_shd is not None:
+        pPr.remove(existing_shd)
+    pPr.append(shd)
+
+    pBdr = parse_xml(
+        f'<w:pBdr {nsdecls("w")}>'
+        '<w:top w:val="single" w:sz="4" w:space="3" w:color="D0D7DE"/>'
+        '<w:left w:val="single" w:sz="4" w:space="6" w:color="D0D7DE"/>'
+        '<w:bottom w:val="single" w:sz="4" w:space="3" w:color="D0D7DE"/>'
+        '<w:right w:val="single" w:sz="4" w:space="6" w:color="D0D7DE"/>'
+        '</w:pBdr>'
+    )
+    existing_bdr = pPr.find(qn('w:pBdr'))
+    if existing_bdr is not None:
+        pPr.remove(existing_bdr)
+    pPr.append(pBdr)
+
+    paragraph.paragraph_format.space_before = Pt(1)
+    paragraph.paragraph_format.space_after = Pt(2)
+    paragraph.paragraph_format.line_spacing = 1.05
+    paragraph.paragraph_format.left_indent = Cm(0.3)
+    paragraph.paragraph_format.right_indent = Cm(0.3)
+    for run in paragraph.runs:
+        run.font.name = 'Courier New'
+        run.font.size = Pt(10)
+
+
+def _constrain_paragraph_images(paragraph, max_width_cm: float = 15.0):
+    """Center images embedded by Pandoc and cap oversized images to fit A4 margins cleanly."""
+    drawings = paragraph._p.findall('.//' + qn('w:drawing'))
+    if not drawings:
+        return
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    paragraph.paragraph_format.space_before = Pt(4)
+    paragraph.paragraph_format.space_after = Pt(4)
+    max_emu = int(max_width_cm * 360000)
+    for drw in drawings:
+        for extent in drw.findall('.//' + qn('wp:extent')):
+            try:
+                cx = int(extent.get('cx', '0'))
+                cy = int(extent.get('cy', '0'))
+            except ValueError:
+                continue
+            if cx > max_emu and cx > 0:
+                ratio = max_emu / float(cx)
+                new_cx = str(max_emu)
+                new_cy = str(max(1, int(cy * ratio)))
+                extent.set('cx', new_cx)
+                extent.set('cy', new_cy)
+                for ext2 in drw.findall('.//' + qn('a:ext')):
+                    ext2.set('cx', new_cx)
+                    ext2.set('cy', new_cy)
+
+
 def _style_pandoc_body_tables(doc: Document):
-    """Ensure all sample/subtask tables converted by Pandoc have crisp black borders & padding."""
+    """
+    Post-process Pandoc-generated body:
+      - Crisp black/gray borders on sample/subtask tables
+      - Boxed monospace styling on code blocks (fenced & 4-space indented)
+      - Centered & margin-constrained embedded images
+      - Compact Vietnamese bullet list indentation (removes Pandoc's huge default gap)
+    """
     # Skip first 2 tables (header table + overview table)
     for tbl in doc.tables[2:]:
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -604,6 +722,20 @@ def _style_pandoc_body_tables(doc: Document):
                 _set_cell_margins(cell, top=45, bottom=45, left=80, right=80)
                 if row_idx == 0:
                     _set_cell_shading(cell, 'F4F6F8')
+
+    for p in doc.paragraphs:
+        style_name = (p.style.name if p.style else '') or ''
+        if style_name in ('Source Code', 'Code', 'Preformatted Text'):
+            _style_code_paragraph(p)
+        _constrain_paragraph_images(p, max_width_cm=15.0)
+
+        # Tighten Pandoc bullet/numbered list indent (avoid huge gap after bullet)
+        pPr = p._p.find(qn('w:pPr'))
+        if pPr is not None and pPr.find(qn('w:numPr')) is not None:
+            p.paragraph_format.left_indent = Cm(0.85)
+            p.paragraph_format.first_line_indent = Cm(-0.35)
+            p.paragraph_format.space_before = Pt(1.5)
+            p.paragraph_format.space_after = Pt(2)
 
 
 def _build_problems_markdown(exam_problems, is_editorial: bool = False) -> str:
@@ -925,9 +1057,10 @@ def _build_pdf_with_reportlab(paper, exam_problems, output_pdf_path: str, is_edi
     story.append(Spacer(1, 10))
     story.append(Paragraph('- - - - - - - - - - - -  HẾT  - - - - - - - - - - - -', s_center_b))
     if not is_editorial and paper.footer_notes:
+        s_footer_left = ParagraphStyle('VoiFooterLeft', fontName=serif, fontSize=10.5, leading=14, alignment=TA_LEFT, spaceAfter=2)
         for ln in paper.footer_notes.splitlines():
             if ln.strip():
-                story.append(Paragraph(_escape_rl_xml(ln.strip()), s_center))
+                story.append(Paragraph(f'<i>{_escape_rl_xml(ln.strip())}</i>', s_footer_left))
 
     os.makedirs(os.path.dirname(output_pdf_path), exist_ok=True)
 
