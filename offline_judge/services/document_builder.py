@@ -50,6 +50,37 @@ TILDE_MATH_RE = re.compile(r'(?<!~)~(?!~)([^~\n]+?)(?<!~)~(?!~)')
 MISSING_HEADING_SPACE_RE = re.compile(r'^(#{1,6})([^#\s])')
 SAFE_IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg'}
 
+# Section header patterns for VOI File I/O normalization & Sample table extraction
+INPUT_SECTION_RE = re.compile(
+    r'^(?:#{1,6}\s*|\*\*)?(?:dữ\s*liệu(?:\s*vào)?|input)\s*(?:\*\*)?\s*:?\s*(?:\*\*)?\s*(.*)$',
+    re.IGNORECASE,
+)
+OUTPUT_SECTION_RE = re.compile(
+    r'^(?:#{1,6}\s*|\*\*)?(?:kết\s*quả|dữ\s*liệu\s*ra|output)\s*(?:\*\*)?\s*:?\s*(?:\*\*)?\s*(.*)$',
+    re.IGNORECASE,
+)
+REQUIREMENT_LINE_RE = re.compile(
+    r'^(?:\*\*)?(yêu\s*cầu)\s*:?(?:\*\*)?\s*:?\s*(.+)$',
+    re.IGNORECASE,
+)
+CONSTRAINTS_HEADER_RE = re.compile(
+    r'^(?:#{1,6}\s*|\*\*)?(ràng\s*buộc|chấm\s*điểm|giới\s*hạn|subtasks?)\s*(?:\*\*)?\s*:?\s*(?:\*\*)?\s*$',
+    re.IGNORECASE,
+)
+SAMPLE_IN_HEADER_RE = re.compile(
+    r'^(?:#{1,6}\s*|\*\*)?(?:sample\s*input|ví\s*dụ\s*vào|dữ\s*liệu\s*mẫu|input\s*mẫu|sample\s*in)\s*(\d*)\s*(?:\*\*)?\s*:?\s*(?:\*\*)?\s*$',
+    re.IGNORECASE,
+)
+SAMPLE_OUT_HEADER_RE = re.compile(
+    r'^(?:#{1,6}\s*|\*\*)?(?:sample\s*output|ví\s*dụ\s*ra|kết\s*quả\s*mẫu|output\s*mẫu|sample\s*out)\s*(\d*)\s*(?:\*\*)?\s*:?\s*(?:\*\*)?\s*$',
+    re.IGNORECASE,
+)
+EXPLANATION_HEADER_RE = re.compile(
+    r'^(?:#{1,6}\s*|\*\*)?(?:giải\s*thích|explanation|chú\s*thích(?:\s*ví\s*dụ)?)\s*(?:\*\*)?\s*:?\s*(?:\*\*)?\s*(.*)$',
+    re.IGNORECASE,
+)
+SAMPLE_TABLE_TOKEN_RE = re.compile(r'CSOJ_SAMPLE_TABLE_TOKEN_(\d+)')
+
 # ReportLab Unicode fonts (full Vietnamese + math symbols)
 DEJAVU_FONT_DIR = '/usr/share/fonts/truetype/dejavu'
 _REPORTLAB_FONTS_REGISTERED = False
@@ -253,6 +284,318 @@ def normalize_csoj_markdown(raw_text: str) -> str:
     return '\n'.join(out_lines)
 
 
+def _apply_voi_file_io_descriptions(md_text: str, input_file: str, output_file: str) -> str:
+    """
+    When an exam problem uses file I/O (e.g. LIGHT.INP / LIGHT.OUT), rewrite Input/Output
+    sections into the official VOI National Exam phrasing:
+      ## Dữ liệu
+      Vào từ file văn bản LIGHT.INP:
+      ...
+      ## Kết quả
+      Ghi ra file văn bản LIGHT.OUT:
+    """
+    lines = md_text.split('\n')
+    out = []
+    in_fence = False
+    fence_marker = ''
+    i = 0
+    n = len(lines)
+
+    def next_nonempty_idx(start_idx):
+        j = start_idx
+        while j < n and not lines[j].strip():
+            j += 1
+        return j if j < n else None
+
+    while i < n:
+        line = lines[i]
+        stripped = line.lstrip()
+        if stripped.startswith('```') or stripped.startswith('~~~'):
+            marker = stripped[:3]
+            if not in_fence:
+                in_fence = True
+                fence_marker = marker
+            elif stripped.startswith(fence_marker):
+                in_fence = False
+                fence_marker = ''
+            out.append(line)
+            i += 1
+            continue
+
+        if in_fence:
+            out.append(line)
+            i += 1
+            continue
+
+        s = line.strip()
+
+        # Check Input heading ("Dữ liệu:", "## Input", "**Dữ liệu vào:**", etc.)
+        m_in = INPUT_SECTION_RE.match(s)
+        if m_in and not SAMPLE_IN_HEADER_RE.match(s) and not s.startswith(('*', '-', '+')):
+            rest = (m_in.group(1) or '').strip()
+            # Ensure we didn't match a long narrative sentence starting with "Dữ liệu đảm bảo..."
+            is_heading_like = (
+                s.startswith('#')
+                or s.startswith('**')
+                or ':' in s.split()[0:4][-1]
+                or re.match(r'^(?:dữ\s*liệu(?:\s*vào)?|input)\s*:', s, re.IGNORECASE)
+                or rest == ''
+            )
+            if is_heading_like:
+                out.append('## Dữ liệu')
+                out.append('')
+                if rest and re.search(r'vào\s*từ\s*file|đọc\s*từ\s*file|từ\s*tệp', rest, re.IGNORECASE):
+                    updated = re.sub(r'[A-Za-z0-9_.-]+\.(?:inp|in)\b', input_file, rest, flags=re.IGNORECASE)
+                    out.append(updated)
+                else:
+                    nxt = next_nonempty_idx(i + 1)
+                    if nxt is not None and re.search(r'vào\s*từ\s*file|đọc\s*từ\s*file|từ\s*tệp', lines[nxt], re.IGNORECASE):
+                        lines[nxt] = re.sub(r'[A-Za-z0-9_.-]+\.(?:inp|in)\b', input_file, lines[nxt], flags=re.IGNORECASE)
+                    else:
+                        out.append(f'Vào từ file văn bản {input_file}:')
+                    if rest:
+                        out.append('')
+                        cap_rest = rest[0].upper() + rest[1:] if len(rest) > 1 else rest.upper()
+                        out.append(cap_rest)
+                out.append('')
+                i += 1
+                continue
+
+        # Check Output heading ("Kết quả:", "## Output", "**Kết quả:**", etc.)
+        m_out = OUTPUT_SECTION_RE.match(s)
+        if m_out and not SAMPLE_OUT_HEADER_RE.match(s) and not s.startswith(('*', '-', '+')):
+            rest = (m_out.group(1) or '').strip()
+            is_heading_like = (
+                s.startswith('#')
+                or s.startswith('**')
+                or re.match(r'^(?:kết\s*quả|dữ\s*liệu\s*ra|output)\s*:', s, re.IGNORECASE)
+                or rest == ''
+            )
+            if is_heading_like:
+                out.append('## Kết quả')
+                out.append('')
+                if rest and re.search(r'ghi\s*ra\s*file|xuất\s*ra\s*file|ra\s*tệp', rest, re.IGNORECASE):
+                    updated = re.sub(r'[A-Za-z0-9_.-]+\.(?:out)\b', output_file, rest, flags=re.IGNORECASE)
+                    out.append(updated)
+                else:
+                    nxt = next_nonempty_idx(i + 1)
+                    if nxt is not None and re.search(r'ghi\s*ra\s*file|xuất\s*ra\s*file|ra\s*tệp', lines[nxt], re.IGNORECASE):
+                        lines[nxt] = re.sub(r'[A-Za-z0-9_.-]+\.(?:out)\b', output_file, lines[nxt], flags=re.IGNORECASE)
+                    else:
+                        out.append(f'Ghi ra file văn bản {output_file}:')
+                    if rest:
+                        out.append('')
+                        cap_rest = rest[0].upper() + rest[1:] if len(rest) > 1 else rest.upper()
+                        out.append(f'* {cap_rest}')
+                out.append('')
+                i += 1
+                continue
+
+        # Bold "Yêu cầu:" inline label matching VOI style
+        m_req = REQUIREMENT_LINE_RE.match(s)
+        if m_req and not s.startswith('**Yêu cầu'):
+            out.append(f'**{m_req.group(1)}:** {m_req.group(2)}')
+            i += 1
+            continue
+
+        # Normalize standalone "Ràng buộc:" / "Chấm điểm:" to VOI heading
+        m_con = CONSTRAINTS_HEADER_RE.match(s)
+        if m_con:
+            label = m_con.group(1).strip()
+            label = label[0].upper() + label[1:] if label else label
+            out.append(f'## {label}')
+            out.append('')
+            i += 1
+            continue
+
+        out.append(line)
+        i += 1
+
+    return '\n'.join(out)
+
+
+def _read_code_block_at(lines, start_idx):
+    """
+    Read a fenced (``` or ~~~) OR 4-space/tab indented code block starting at `start_idx`
+    (skipping leading blank lines). Returns (code_str, next_idx) or (None, start_idx).
+    """
+    n = len(lines)
+    j = start_idx
+    while j < n and not lines[j].strip():
+        j += 1
+    if j >= n:
+        return None, start_idx
+
+    stripped = lines[j].lstrip()
+    if stripped.startswith('```') or stripped.startswith('~~~'):
+        marker = stripped[:3]
+        j += 1
+        code_lines = []
+        while j < n and not lines[j].lstrip().startswith(marker):
+            code_lines.append(lines[j])
+            j += 1
+        if j < n:
+            j += 1  # consume closing fence
+        return '\n'.join(code_lines).rstrip('\n'), j
+
+    if lines[j].startswith('    ') or lines[j].startswith('\t'):
+        code_lines = []
+        while j < n:
+            ln = lines[j]
+            if not ln.strip():
+                # Peek ahead: keep blank line inside indented block only if another indented line follows
+                k = j + 1
+                while k < n and not lines[k].strip():
+                    k += 1
+                if k < n and (lines[k].startswith('    ') or lines[k].startswith('\t')):
+                    code_lines.append('')
+                    j += 1
+                    continue
+                break
+            if ln.startswith('    '):
+                code_lines.append(ln[4:])
+                j += 1
+            elif ln.startswith('\t'):
+                code_lines.append(ln[1:])
+                j += 1
+            else:
+                break
+        return '\n'.join(code_lines).rstrip('\n'), j
+
+    return None, start_idx
+
+
+def _extract_sample_tables(md_text: str, input_header: str, output_header: str, sample_tables: list) -> str:
+    """
+    Detect consecutive (Sample Input + code block + Sample Output + code block [+ Giải thích])
+    blocks and replace them with a VOI-style table token `CSOJ_SAMPLE_TABLE_TOKEN_<idx>`.
+    """
+    lines = md_text.split('\n')
+    n = len(lines)
+    out = []
+    i = 0
+
+    def _is_boundary_line(s: str) -> bool:
+        if not s:
+            return False
+        return bool(
+            s.startswith('#')
+            or SAMPLE_IN_HEADER_RE.match(s)
+            or SAMPLE_OUT_HEADER_RE.match(s)
+            or CONSTRAINTS_HEADER_RE.match(s)
+            or INPUT_SECTION_RE.match(s)
+            or OUTPUT_SECTION_RE.match(s)
+        )
+
+    while i < n:
+        s = lines[i].strip()
+        if not SAMPLE_IN_HEADER_RE.match(s):
+            out.append(lines[i])
+            i += 1
+            continue
+
+        # Try to consume one or more consecutive sample pairs into one VOI table
+        table_rows = []
+        cursor = i
+        while cursor < n:
+            while cursor < n and not lines[cursor].strip():
+                cursor += 1
+            if cursor >= n or not SAMPLE_IN_HEADER_RE.match(lines[cursor].strip()):
+                break
+
+            inp_code, after_in = _read_code_block_at(lines, cursor + 1)
+            if inp_code is None:
+                break
+
+            j = after_in
+            while j < n and not lines[j].strip():
+                j += 1
+            if j >= n or not SAMPLE_OUT_HEADER_RE.match(lines[j].strip()):
+                break
+
+            out_code, after_out = _read_code_block_at(lines, j + 1)
+            if out_code is None:
+                break
+
+            # Optional Giải thích / Explanation immediately following Sample output
+            exp_lines = []
+            k = after_out
+            while k < n and not lines[k].strip():
+                k += 1
+            if k < n:
+                m_exp = EXPLANATION_HEADER_RE.match(lines[k].strip())
+                if m_exp:
+                    first_inline = (m_exp.group(1) or '').strip()
+                    if first_inline:
+                        exp_lines.append(first_inline)
+                    k += 1
+                    while k < n:
+                        ln_s = lines[k].strip()
+                        if _is_boundary_line(ln_s):
+                            break
+                        if ln_s:
+                            exp_lines.append(ln_s)
+                        k += 1
+                    after_out = k
+
+            table_rows.append({
+                'input': inp_code,
+                'output': out_code,
+                'explanation': '\n'.join(exp_lines).strip(),
+            })
+            cursor = after_out
+
+        if table_rows:
+            tok_idx = len(sample_tables)
+            sample_tables.append({
+                'input_header': input_header,
+                'output_header': output_header,
+                'rows': table_rows,
+            })
+            out.append('')
+            out.append('## Ví dụ')
+            out.append('')
+            out.append(f'CSOJ_SAMPLE_TABLE_TOKEN_{tok_idx}')
+            out.append('')
+            i = cursor
+        else:
+            out.append(lines[i])
+            i += 1
+
+    return '\n'.join(out)
+
+
+def _set_rfonts(rPr, font_name: str = 'Times New Roman'):
+    """Explicitly set ascii/hAnsi/cs/eastAsia font and strip Word theme font overrides (Calibri)."""
+    existing = rPr.find(qn('w:rFonts'))
+    if existing is not None:
+        rPr.remove(existing)
+    rfonts = parse_xml(
+        f'<w:rFonts {nsdecls("w")} '
+        f'w:ascii="{font_name}" w:hAnsi="{font_name}" '
+        f'w:cs="{font_name}" w:eastAsia="{font_name}"/>'
+    )
+    rPr.insert(0, rfonts)
+
+
+def _force_style_font(style, font_name: str = 'Times New Roman', size_pt=None, bold=None, color_rgb=None):
+    style.font.name = font_name
+    if size_pt is not None:
+        style.font.size = Pt(size_pt)
+    if bold is not None:
+        style.font.bold = bold
+    if color_rgb is not None:
+        style.font.color.rgb = color_rgb
+    rPr = style.element.get_or_add_rPr()
+    _set_rfonts(rPr, font_name)
+
+
+def _force_run_font(run, font_name: str = 'Times New Roman'):
+    run.font.name = font_name
+    rPr = run._r.get_or_add_rPr()
+    _set_rfonts(rPr, font_name)
+
+
 def _add_xml_field(paragraph, field_name: str, font_name='Times New Roman', font_size=10.5, bold=False, italic=False):
     """Insert a native Word dynamic field such as PAGE or NUMPAGES."""
     run = paragraph.add_run()
@@ -380,24 +723,23 @@ def _create_voi_reference_docx(ref_path: str):
         sep_run.font.size = Pt(10.5)
         _add_xml_field(fp, 'NUMPAGES', font_size=10.5)
 
-    # Normal style: Times New Roman 11.5pt
+    # Normal & Heading styles: enforce true Times New Roman (strip Calibri theme overrides!)
     normal = doc.styles['Normal']
-    normal.font.name = 'Times New Roman'
-    normal.font.size = Pt(11.5)
-    normal.font.color.rgb = RGBColor(0, 0, 0)
+    _force_style_font(normal, 'Times New Roman', size_pt=11.5, color_rgb=RGBColor(0, 0, 0))
     normal.paragraph_format.line_spacing = 1.15
     normal.paragraph_format.space_after = Pt(4)
 
-    for level, size in [(1, 14), (2, 12.5), (3, 11.5)]:
+    for level, size in [(1, 14), (2, 12), (3, 11.5), (4, 11.5)]:
         h_name = f'Heading {level}'
         if h_name in doc.styles:
             h = doc.styles[h_name]
-            h.font.name = 'Times New Roman'
-            h.font.size = Pt(size)
-            h.font.bold = True
-            h.font.color.rgb = RGBColor(0, 0, 0)
+            _force_style_font(h, 'Times New Roman', size_pt=size, bold=True, color_rgb=RGBColor(0, 0, 0))
             h.paragraph_format.space_before = Pt(10 if level == 1 else 6)
             h.paragraph_format.space_after = Pt(4)
+
+    for extra_style in ('Title', 'Subtitle', 'List Paragraph', 'Body Text', 'First Paragraph', 'Compact'):
+        if extra_style in doc.styles:
+            _force_style_font(doc.styles[extra_style], 'Times New Roman', color_rgb=RGBColor(0, 0, 0))
 
     doc.save(ref_path)
 
@@ -705,18 +1047,125 @@ def _constrain_paragraph_images(paragraph, max_width_cm: float = 15.0):
                     ext2.set('cy', new_cy)
 
 
-def _style_pandoc_body_tables(doc: Document):
+def _replace_sample_table_tokens_in_docx(doc: Document, sample_tables: list):
+    """Replace CSOJ_SAMPLE_TABLE_TOKEN_k placeholder paragraphs with native VOI Sample Tables."""
+    if not sample_tables:
+        return
+
+    for p in list(doc.paragraphs):
+        m = SAMPLE_TABLE_TOKEN_RE.search(p.text or '')
+        if not m:
+            continue
+        idx = int(m.group(1))
+        if idx < 0 or idx >= len(sample_tables):
+            continue
+        spec = sample_tables[idx]
+        rows_data = spec.get('rows') or []
+        if not rows_data:
+            continue
+
+        has_exp = any(bool((r.get('explanation') or '').strip()) for r in rows_data)
+        ncols = 3 if has_exp else 2
+        col_widths = [Cm(3.6), Cm(3.1), Cm(10.5)] if has_exp else [Cm(8.6), Cm(8.6)]
+        headers = (
+            [spec['input_header'], spec['output_header'], 'Giải thích']
+            if has_exp
+            else [spec['input_header'], spec['output_header']]
+        )
+
+        tbl = doc.add_table(rows=1 + len(rows_data), cols=ncols)
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        tbl.autofit = False
+        _set_table_grid_borders(tbl, color='000000', sz='4')
+
+        # Header row
+        for c_idx, h_txt in enumerate(headers):
+            cell = tbl.cell(0, c_idx)
+            cell.width = col_widths[c_idx]
+            cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+            _set_cell_margins(cell, top=50, bottom=50, left=80, right=80)
+            _set_cell_shading(cell, 'F4F6F8')
+            hp = cell.paragraphs[0]
+            hp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            hp.paragraph_format.space_before = Pt(0)
+            hp.paragraph_format.space_after = Pt(0)
+            hr = hp.add_run(h_txt)
+            is_io_hdr = (c_idx < 2 and '.' in h_txt)
+            _force_run_font(hr, 'Courier New' if is_io_hdr else 'Times New Roman')
+            hr.font.size = Pt(10 if is_io_hdr else 10.5)
+            hr.bold = True
+
+        # Data rows
+        for r_idx, row_item in enumerate(rows_data, start=1):
+            # Col 0: Input, Col 1: Output (Courier New 10pt, preserving exact lines)
+            for c_idx, key in ((0, 'input'), (1, 'output')):
+                cell = tbl.cell(r_idx, c_idx)
+                cell.width = col_widths[c_idx]
+                cell.vertical_alignment = WD_ALIGN_VERTICAL.TOP
+                _set_cell_margins(cell, top=50, bottom=50, left=80, right=80)
+                cp = cell.paragraphs[0]
+                cp.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                cp.paragraph_format.space_before = Pt(0)
+                cp.paragraph_format.space_after = Pt(0)
+                cp.paragraph_format.line_spacing = 1.05
+                val = row_item.get(key) or ''
+                cr = cp.add_run(val)
+                _force_run_font(cr, 'Courier New')
+                cr.font.size = Pt(10)
+
+            # Optional Col 2: Giải thích (Times New Roman 11pt)
+            if has_exp:
+                cell = tbl.cell(r_idx, 2)
+                cell.width = col_widths[2]
+                cell.vertical_alignment = WD_ALIGN_VERTICAL.TOP
+                _set_cell_margins(cell, top=50, bottom=50, left=90, right=90)
+                exp_text = _latex_to_readable_unicode(row_item.get('explanation') or '')
+                exp_lines = [ln.strip() for ln in exp_text.splitlines() if ln.strip()]
+                if not exp_lines:
+                    exp_lines = ['']
+                for l_i, ln in enumerate(exp_lines):
+                    ep_p = cell.paragraphs[0] if l_i == 0 else cell.add_paragraph()
+                    ep_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                    ep_p.paragraph_format.space_before = Pt(0)
+                    ep_p.paragraph_format.space_after = Pt(2)
+                    ep_p.paragraph_format.line_spacing = 1.15
+                    er = ep_p.add_run(ln)
+                    _force_run_font(er, 'Times New Roman')
+                    er.font.size = Pt(11)
+
+        # Move table right before placeholder paragraph and delete placeholder
+        p._element.addprevious(tbl._element)
+        p._element.getparent().remove(p._element)
+
+
+def _style_pandoc_body_tables(doc: Document, sample_tables: list = None):
     """
     Post-process Pandoc-generated body:
+      - Replace sample table tokens with native VOI Sample Tables
       - Crisp black/gray borders on sample/subtask tables
-      - Boxed monospace styling on code blocks (fenced & 4-space indented)
+      - Enforce true Times New Roman on ALL headings & body runs (strip Calibri theme font)
+      - VOI styling on problem title headings ("Bài 1. Tên bài" bold + "(7,0 điểm)" regular)
+      - Boxed monospace styling on remaining code blocks
       - Centered & margin-constrained embedded images
-      - Compact Vietnamese bullet list indentation (removes Pandoc's huge default gap)
+      - Compact Vietnamese bullet list indentation
     """
+    _replace_sample_table_tokens_in_docx(doc, sample_tables or [])
+
+    # Enforce true Times New Roman on all document styles too (Pandoc may inject styles from its template)
+    for st in doc.styles:
+        try:
+            st_name = st.name or ''
+            if st_name in ('Source Code', 'Code', 'Verbatim Char', 'Preformatted Text'):
+                _force_style_font(st, 'Courier New')
+            elif st.type in (1, 2):  # PARAGRAPH or CHARACTER style
+                _force_style_font(st, 'Times New Roman')
+        except Exception:
+            continue
+
     # Skip first 2 tables (header table + overview table)
     for tbl in doc.tables[2:]:
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-        _set_table_grid_borders(tbl, color='444444', sz='4')
+        _set_table_grid_borders(tbl, color='000000', sz='4')
         for row_idx, row in enumerate(tbl.rows):
             for cell in row.cells:
                 _set_cell_margins(cell, top=45, bottom=45, left=80, right=80)
@@ -725,8 +1174,36 @@ def _style_pandoc_body_tables(doc: Document):
 
     for p in doc.paragraphs:
         style_name = (p.style.name if p.style else '') or ''
-        if style_name in ('Source Code', 'Code', 'Preformatted Text'):
+        is_code_p = style_name in ('Source Code', 'Code', 'Preformatted Text')
+        if is_code_p:
             _style_code_paragraph(p)
+        else:
+            # Format VOI problem title heading: "Bài 1. Tên bài" bold + " (7,0 điểm)" regular Times New Roman
+            if style_name == 'Heading 1' and re.match(r'^Bài\s+\d+\..+\(.+điểm\)\s*$', (p.text or '').strip()):
+                full_t = p.text.strip()
+                m_pts = re.match(r'^(Bài\s+\d+\.\s+.+?)(\s*\([^)]+điểm\))\s*$', full_t)
+                if m_pts:
+                    for r in list(p.runs):
+                        r._r.getparent().remove(r._r)
+                    r_title = p.add_run(m_pts.group(1))
+                    _force_run_font(r_title, 'Times New Roman')
+                    r_title.font.size = Pt(14)
+                    r_title.bold = True
+                    r_title.font.color.rgb = RGBColor(0, 0, 0)
+
+                    r_pts = p.add_run(m_pts.group(2))
+                    _force_run_font(r_pts, 'Times New Roman')
+                    r_pts.font.size = Pt(13.5)
+                    r_pts.bold = False
+                    r_pts.font.color.rgb = RGBColor(0, 0, 0)
+            else:
+                for run in p.runs:
+                    r_style = (run.style.name if run.style else '') or ''
+                    if r_style in ('Verbatim Char', 'Code Char') or (run.font.name or '').lower() in ('courier new', 'consolas', 'monospace'):
+                        _force_run_font(run, 'Courier New')
+                    else:
+                        _force_run_font(run, 'Times New Roman')
+
         _constrain_paragraph_images(p, max_width_cm=15.0)
 
         # Tighten Pandoc bullet/numbered list indent (avoid huge gap after bullet)
@@ -738,9 +1215,14 @@ def _style_pandoc_body_tables(doc: Document):
             p.paragraph_format.space_after = Pt(2)
 
 
-def _build_problems_markdown(exam_problems, is_editorial: bool = False) -> str:
-    """Assemble clean Markdown for all problems (or their CSOJ solutions/editorials)."""
+def _build_problems_markdown(exam_problems, is_editorial: bool = False):
+    """
+    Assemble clean VOI Markdown for all problems (or their CSOJ solutions/editorials).
+    Returns (markdown_text, sample_tables_list).
+    """
     blocks = []
+    sample_tables = []
+
     for idx, ep in enumerate(exam_problems, start=1):
         pts_str = format_vn_points(ep.max_points)
         heading = f'# Bài {idx}. {ep.effective_title} ({pts_str} điểm)'
@@ -759,20 +1241,34 @@ def _build_problems_markdown(exam_problems, is_editorial: bool = False) -> str:
             desc = normalize_csoj_markdown(ep.problem.description or '')
             if not desc.strip():
                 desc = '*Nội dung đề bài trống.*'
+            else:
+                uses_file_io = bool(getattr(ep, 'uses_file_io', False))
+                if uses_file_io:
+                    desc = _apply_voi_file_io_descriptions(
+                        desc,
+                        input_file=ep.effective_input_file,
+                        output_file=ep.effective_output_file,
+                    )
+                    inp_hdr = ep.effective_input_file
+                    out_hdr = ep.effective_output_file
+                else:
+                    inp_hdr = 'Sample Input'
+                    out_hdr = 'Sample Output'
+                desc = _extract_sample_tables(desc, inp_hdr, out_hdr, sample_tables)
             blocks.append(desc)
         blocks.append('')  # clean blank line between problems
 
-    return '\n\n'.join(blocks)
+    return '\n\n'.join(blocks), sample_tables
 
 
 def build_voi_docx(paper, exam_problems, output_docx_path: str, is_editorial: bool = False) -> str:
     """
     Generate a VOI-formatted Microsoft Word (.docx) exam paper or editorial using:
       1. Pandoc 3.x for native OMML Word Equations + Markdown/Tables/Images
-      2. python-docx for exact VOI 2-column header, overview table, borders, and ending
+      2. python-docx for exact VOI 2-column header, overview table, sample tables, Times New Roman, and ending
     """
     pandoc_bin = shutil.which('pandoc')
-    md_content = _build_problems_markdown(exam_problems, is_editorial=is_editorial)
+    md_content, sample_tables = _build_problems_markdown(exam_problems, is_editorial=is_editorial)
 
     with tempfile.TemporaryDirectory(prefix='csoj_docx_') as tmpdir:
         ref_docx = os.path.join(tmpdir, 'voi_ref.docx')
@@ -811,7 +1307,7 @@ def build_voi_docx(paper, exam_problems, output_docx_path: str, is_editorial: bo
                 p.paragraph_format.space_after = Pt(3)
 
         _insert_voi_front_matter(doc, paper, exam_problems, is_editorial=is_editorial)
-        _style_pandoc_body_tables(doc)
+        _style_pandoc_body_tables(doc, sample_tables=sample_tables)
         _append_voi_ending(doc, paper, is_editorial=is_editorial)
 
         os.makedirs(os.path.dirname(output_docx_path), exist_ok=True)
@@ -988,13 +1484,48 @@ def _build_pdf_with_reportlab(paper, exam_problems, output_pdf_path: str, is_edi
         story.append(Paragraph('Hãy lập trình giải các bài toán sau:', s_norm))
 
     # 4. Problem contents
-    md_text = _build_problems_markdown(exam_problems, is_editorial=is_editorial)
+    md_text, sample_tables = _build_problems_markdown(exam_problems, is_editorial=is_editorial)
     lines = md_text.splitlines()
     i = 0
     while i < len(lines):
         raw = lines[i]
         stripped = raw.strip()
         if not stripped:
+            i += 1
+            continue
+        m_st = SAMPLE_TABLE_TOKEN_RE.search(stripped)
+        if m_st:
+            t_idx = int(m_st.group(1))
+            if 0 <= t_idx < len(sample_tables):
+                spec = sample_tables[t_idx]
+                rows_data = spec.get('rows') or []
+                has_exp = any(bool((r.get('explanation') or '').strip()) for r in rows_data)
+                hdrs = [
+                    Paragraph(_escape_rl_xml(spec['input_header']), s_cell_m if '.' in spec['input_header'] else s_cell_cb),
+                    Paragraph(_escape_rl_xml(spec['output_header']), s_cell_m if '.' in spec['output_header'] else s_cell_cb),
+                ]
+                if has_exp:
+                    hdrs.append(Paragraph('Giải thích', s_cell_cb))
+                rl_rows = [hdrs]
+                for r_item in rows_data:
+                    row_cells = [
+                        Preformatted(r_item.get('input') or '', s_code),
+                        Preformatted(r_item.get('output') or '', s_code),
+                    ]
+                    if has_exp:
+                        row_cells.append(Paragraph(_inline_md_to_rl(r_item.get('explanation') or ''), s_cell))
+                    rl_rows.append(row_cells)
+                c_widths = [3.6 * cm, 3.1 * cm, 10.5 * cm] if has_exp else [8.6 * cm, 8.6 * cm]
+                st_tbl = Table(rl_rows, colWidths=c_widths)
+                st_tbl.setStyle(TableStyle([
+                    ('GRID', (0, 0), (-1, -1), 0.6, colors.black),
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#F4F6F8')),
+                    ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                    ('TOPPADDING', (0, 0), (-1, -1), 4),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ]))
+                story.append(st_tbl)
+                story.append(Spacer(1, 4))
             i += 1
             continue
         if stripped.startswith('```'):

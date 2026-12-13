@@ -252,6 +252,13 @@ class OfflineExamProblem(models.Model):
         return (self.custom_title or self.problem.name).strip()
 
     @property
+    def uses_file_io(self):
+        if (self.input_file and self.input_file.strip()) or (self.output_file and self.output_file.strip()):
+            return True
+        io_info = self.problem.io_method or {}
+        return io_info.get('method') == 'file'
+
+    @property
     def effective_input_file(self):
         if self.input_file and self.input_file.strip():
             return self.input_file.strip()
