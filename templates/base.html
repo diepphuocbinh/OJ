@@ -340,7 +340,7 @@
                             {% if request.user.is_staff or request.user.is_superuser %}
                                 <li><a href="{{ url('admin:index') }}">{{ _('Admin') }}</a></li>
                             {% endif %}
-                            {% if request.user.is_staff or request.user.is_superuser or request.user.has_perm('offline_judge.manage_exam') %}
+                            {% if request.user.is_staff or request.user.is_superuser or request.user.has_perm('offline_judge.manage_exam') or request.user.has_perm('offline_judge.build_exam_package') %}
                                 <li><a href="{{ url('offline_judge:exam_list') }}">{{ _('Chấm bài Offline') }}</a></li>
                             {% endif %}
                             {% if request.user.is_staff or request.user.is_superuser or request.user.has_perm('official_contest.manage_official_contest') or request.user.has_perm('judge.edit_all_contest') or request.user.has_perm('judge.edit_own_contest') %}

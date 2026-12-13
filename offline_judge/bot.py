@@ -11,7 +11,24 @@ def can_manage_offline_judge(user):
     """Return True if user is authenticated and allowed to access offline_judge."""
     if not user or not user.is_authenticated:
         return False
-    return bool(user.is_superuser or user.is_staff or user.has_perm('offline_judge.manage_exam'))
+    return bool(
+        user.is_superuser
+        or user.is_staff
+        or user.has_perm('offline_judge.manage_exam')
+        or user.has_perm('offline_judge.build_exam_package')
+    )
+
+
+def can_build_exam_package(user):
+    """Return True if user can author exam papers and export encrypted test/solution packages."""
+    if not user or not user.is_authenticated:
+        return False
+    return bool(
+        user.is_superuser
+        or user.is_staff
+        or user.has_perm('offline_judge.build_exam_package')
+        or user.has_perm('offline_judge.manage_exam')
+    )
 
 
 def get_offline_bot_profile():

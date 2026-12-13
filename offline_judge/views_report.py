@@ -9,7 +9,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.views import View
 
-from offline_judge.mixins import OfflineJudgeAccessMixin
+from offline_judge.mixins import OfflineJudgeAccessMixin, get_accessible_exam_or_403
 from offline_judge.models import OfflineExam
 from offline_judge.services.reporting import (
     ReportingError,
@@ -34,7 +34,7 @@ class ExamRankingStatsView(OfflineJudgeAccessMixin, View):
     template_name = 'offline_judge/ranking.html'
 
     def get(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         sort_by = (request.GET.get('sort') or 'score_desc').strip()
         if sort_by not in ('score_desc', 'sbd_asc', 'name_asc'):
             sort_by = 'score_desc'
@@ -67,7 +67,7 @@ class ExamRankingStatsView(OfflineJudgeAccessMixin, View):
 
 class ExamImportStudentsView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         excel_file = request.FILES.get('excel_file')
         if not excel_file:
             messages.error(request, _('Vui lòng chọn file Excel (.xlsx) danh sách thí sinh.'))
@@ -101,7 +101,7 @@ class ExamImportStudentsView(OfflineJudgeAccessMixin, View):
 
 class ExamStudentTemplateDownloadView(OfflineJudgeAccessMixin, View):
     def get(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         content = generate_student_template_excel(exam)
         fname = f'Mau_Ghep_Phach_{_safe_ascii_filename(exam.name)}.xlsx'
         resp = HttpResponse(
@@ -114,7 +114,7 @@ class ExamStudentTemplateDownloadView(OfflineJudgeAccessMixin, View):
 
 class ExamExportExcelView(OfflineJudgeAccessMixin, View):
     def get(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         sort_by = (request.GET.get('sort') or 'score_desc').strip()
         if sort_by not in ('score_desc', 'sbd_asc', 'name_asc'):
             sort_by = 'score_desc'
@@ -132,7 +132,7 @@ class ExamExportExcelView(OfflineJudgeAccessMixin, View):
 
 class ExamCleanupTempView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         try:
             stats = cleanup_exam_temp_files(exam)
         except ReportingError as exc:

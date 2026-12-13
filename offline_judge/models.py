@@ -85,6 +85,18 @@ class OfflineExam(models.Model):
         related_name='created_offline_exams',
         verbose_name=_('Người tạo'),
     )
+    collaborators = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name='collaborated_offline_exams',
+        verbose_name=_('Thành viên Hội đồng (Đồng quản lý)'),
+        help_text=_('Các giáo viên/cán bộ được phép cùng soạn đề, tải gói test và chấm kỳ thi này.'),
+    )
+    restrict_to_council = models.BooleanField(
+        default=True,
+        verbose_name=_('Cô lập đề thi theo Hội đồng ra đề'),
+        help_text=_('Khi bật, chỉ người tạo, thành viên Hội đồng được chỉ định và Superuser mới xem/tải gói đề và test.'),
+    )
     created_at = models.DateTimeField(auto_now_add=True, verbose_name=_('Ngày tạo'))
     updated_at = models.DateTimeField(auto_now=True, verbose_name=_('Cập nhật lần cuối'))
 
@@ -94,6 +106,7 @@ class OfflineExam(models.Model):
         verbose_name_plural = _('Các kỳ thi offline')
         permissions = (
             ('manage_exam', _('Can manage offline exams and grading')),
+            ('build_exam_package', _('Can author exam papers and export encrypted exam packages')),
         )
 
     def __str__(self):
@@ -102,6 +115,26 @@ class OfflineExam(models.Model):
     @property
     def is_locked(self):
         return self.status == self.STATUS_LOCKED
+
+    def is_accessible_by(self, user):
+        """Object-level security check: enforce council isolation when enabled."""
+        if not user or not user.is_authenticated:
+            return False
+        if user.is_superuser:
+            return True
+        if not self.restrict_to_council:
+            return True
+        if self.created_by_id is None or self.created_by_id == user.id:
+            return True
+        return self.collaborators.filter(pk=user.pk).exists()
+
+    def get_private_package_dir(self):
+        """
+        Private storage directory OUTSIDE public MEDIA_ROOT/webroot so Nginx can never
+        serve sensitive exam papers, reference solutions, or test archives directly.
+        """
+        base_dir = getattr(settings, 'OFFLINE_EXAM_PACKAGE_ROOT', '/var/tmp/csoj_exam_packages')
+        return os.path.join(base_dir, f'exam_{self.pk}')
 
     def get_normalized_ext_mapping(self):
         """Return lowercase extension -> uppercase language key mapping."""
@@ -167,6 +200,35 @@ class OfflineExamProblem(models.Model):
         verbose_name=_('File Output tùy biến'),
         help_text=_('Ví dụ: BAI1.OUT (để trống nếu dùng theo cấu hình gốc của bài).'),
     )
+    custom_title = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name=_('Tiêu đề hiển thị trên đề thi'),
+        help_text=_('Để trống để dùng tên bài gốc trên CSOJ.'),
+    )
+    custom_time_limit = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0.1)],
+        verbose_name=_('Thời gian hiển thị (giây)'),
+        help_text=_('Để trống để lấy theo giới hạn thời gian của bài trên CSOJ.'),
+    )
+    custom_memory_limit = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name=_('Bộ nhớ hiển thị (MB)'),
+        help_text=_('Để trống để lấy theo giới hạn bộ nhớ của bài trên CSOJ.'),
+    )
+    solution_submission = models.ForeignKey(
+        'judge.Submission',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='+',
+        verbose_name=_('Bài nộp 100% chọn làm code chuẩn'),
+        help_text=_('Để trống để hệ thống tự chọn bài AC 100% tốt nhất (ưu tiên Admin/Tác giả).'),
+    )
 
     class Meta:
         ordering = ['order', 'id']
@@ -184,6 +246,41 @@ class OfflineExamProblem(models.Model):
     @property
     def effective_code_upper(self):
         return self.effective_code.upper()
+
+    @property
+    def effective_title(self):
+        return (self.custom_title or self.problem.name).strip()
+
+    @property
+    def effective_input_file(self):
+        if self.input_file and self.input_file.strip():
+            return self.input_file.strip()
+        io_info = self.problem.io_method or {}
+        if io_info.get('method') == 'file' and io_info.get('input'):
+            return str(io_info['input']).strip()
+        return f'{self.effective_code_upper}.INP'
+
+    @property
+    def effective_output_file(self):
+        if self.output_file and self.output_file.strip():
+            return self.output_file.strip()
+        io_info = self.problem.io_method or {}
+        if io_info.get('method') == 'file' and io_info.get('output'):
+            return str(io_info['output']).strip()
+        return f'{self.effective_code_upper}.OUT'
+
+    @property
+    def effective_time_limit(self):
+        if self.custom_time_limit is not None:
+            return float(self.custom_time_limit)
+        return float(self.problem.time_limit or 1.0)
+
+    @property
+    def effective_memory_mb(self):
+        if self.custom_memory_limit is not None:
+            return int(self.custom_memory_limit)
+        kb = int(self.problem.memory_limit or 262144)
+        return max(1, round(kb / 1024))
 
 
 class OfflineStudent(models.Model):
@@ -463,3 +560,229 @@ class OfflineJudgeHistory(models.Model):
 
     def __str__(self):
         return f'{self.offline_submission} [{self.action}] ({self.status_result or "-"})'
+
+
+DEFAULT_VOI_GENERAL_NOTES = (
+    'Dấu * được thay thế bởi PAS hoặc CPP hoặc PY tương ứng với ngôn ngữ lập trình Pascal hoặc C++ hoặc Python.\n'
+    'Mỗi bài bao gồm nhiều subtask, mỗi subtask bao gồm nhiều test đơn, điểm của thí sinh được tính theo từng test đơn.\n'
+    'Thí sinh không được phép sử dụng các định hướng biên dịch chương trình có các từ khoá sau: pragma, optimize, target, O3, Ofast, unroll-loops, avx, avx2, fma, omit-frame-pointer.\n'
+    'Bài của thí sinh sẽ được chấm điểm trên máy chấm chuẩn của Hội đồng chấm thi. Thí sinh sử dụng thông tin thời gian và bộ nhớ để đánh giá độ phức tạp đáp ứng yêu cầu đề bài.'
+)
+
+DEFAULT_VOI_FOOTER_NOTES = (
+    '* Thí sinh KHÔNG được sử dụng tài liệu;\n'
+    '* Giám thị KHÔNG giải thích gì thêm.'
+)
+
+
+class OfflineExamPaper(models.Model):
+    BUILD_IDLE = 'IDLE'
+    BUILD_RUNNING = 'RUNNING'
+    BUILD_SUCCESS = 'SUCCESS'
+    BUILD_FAILED = 'FAILED'
+    BUILD_STATUS_CHOICES = (
+        (BUILD_IDLE, _('Chưa đóng gói')),
+        (BUILD_RUNNING, _('Đang đóng gói...')),
+        (BUILD_SUCCESS, _('Đóng gói thành công')),
+        (BUILD_FAILED, _('Đóng gói thất bại')),
+    )
+
+    exam = models.OneToOneField(
+        OfflineExam,
+        on_delete=models.CASCADE,
+        related_name='paper',
+        verbose_name=_('Kỳ thi offline'),
+    )
+    governing_org = models.CharField(
+        max_length=255,
+        default='SỞ GIÁO DỤC VÀ ĐÀO TẠO',
+        verbose_name=_('Đơn vị chủ quản'),
+        help_text=_('VD: BỘ GIÁO DỤC VÀ ĐÀO TẠO hoặc SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HỒ CHÍ MINH.'),
+    )
+    subordinate_org = models.CharField(
+        max_length=255,
+        default='ĐỀ THI CHÍNH THỨC',
+        verbose_name=_('Đơn vị trực thuộc / Nhãn đề'),
+        help_text=_('VD: TRƯỜNG THPT CHUYÊN... hoặc ĐỀ THI CHÍNH THỨC.'),
+    )
+    exam_title = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name=_('Tiêu đề kỳ thi (dòng 1)'),
+        help_text=_('VD: KỲ THI CHỌN HỌC SINH GIỎI CẤP TỈNH. Để trống sẽ lấy tên kỳ thi.'),
+    )
+    exam_subtitle = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name=_('Tiêu đề phụ / Năm học (dòng 2)'),
+        help_text=_('VD: TRUNG HỌC PHỔ THÔNG NĂM HỌC 2025 - 2026.'),
+    )
+    subject_name = models.CharField(
+        max_length=100,
+        default='TIN HỌC',
+        verbose_name=_('Môn thi'),
+    )
+    duration_text = models.CharField(
+        max_length=150,
+        default='180 phút (không kể thời gian giao đề)',
+        verbose_name=_('Thời gian làm bài'),
+    )
+    exam_date_label = models.CharField(
+        max_length=150,
+        blank=True,
+        default='',
+        verbose_name=_('Nhãn ngày thi'),
+        help_text=_('VD: Ngày thi thứ nhất: 25/12/2025. Để trống tự động lấy theo Ngày thi của kỳ thi.'),
+    )
+    general_notes = models.TextField(
+        blank=True,
+        default=DEFAULT_VOI_GENERAL_NOTES,
+        verbose_name=_('Lưu ý chung dưới bảng Tổng quan'),
+        help_text=_('Mỗi dòng là một gạch đầu dòng (bullet) hiển thị ngay dưới bảng TỔNG QUAN ĐỀ THI.'),
+    )
+    footer_notes = models.TextField(
+        blank=True,
+        default=DEFAULT_VOI_FOOTER_NOTES,
+        verbose_name=_('Ghi chú cuối đề thi'),
+        help_text=_('Hiển thị bên dưới dòng "---------- HẾT ----------".'),
+    )
+    include_editorial = models.BooleanField(
+        default=True,
+        verbose_name=_('Đóng gói kèm Đáp án & Hướng dẫn giải (Word + PDF)'),
+        help_text=_('Tự động tạo thêm Dap_An.docx và Dap_An.pdf từ mục Lời giải (Editorial) trên CSOJ nếu bài có lời giải.'),
+    )
+    include_reference_code = models.BooleanField(
+        default=True,
+        verbose_name=_('Đóng gói thư mục Code chuẩn (02_Code_Chuan)'),
+        help_text=_('Lấy bài nộp đạt 100% điểm (ưu tiên Admin/Tác giả hoặc bài đã chọn thủ công).'),
+    )
+    sync_code_freopen = models.BooleanField(
+        default=False,
+        verbose_name=_('Tự động chèn freopen khớp file INP/OUT vào Code chuẩn C/C++'),
+        help_text=_('Hữu ích khi bài gốc trên CSOJ dùng Standard I/O nhưng đề thi yêu cầu đọc/ghi file .INP/.OUT.'),
+    )
+    include_testcases = models.BooleanField(
+        default=True,
+        verbose_name=_('Đóng gói thư mục Bộ test chuẩn (03_Bo_Test)'),
+        help_text=_('Chuẩn hóa cấu trúc <MA_BAI>/Test001/<INPUT|OUTPUT>, Test002... từ kho test CSOJ.'),
+    )
+    test_folder_prefix = models.CharField(
+        max_length=32,
+        default='Test',
+        verbose_name=_('Tiền tố thư mục từng test'),
+        help_text=_('Mặc định "Test" -> Test001, Test002...'),
+    )
+    test_index_digits = models.PositiveSmallIntegerField(
+        default=3,
+        verbose_name=_('Số chữ số đánh số test'),
+        help_text=_('3 -> Test001, 2 -> Test01.'),
+    )
+    pdf_watermark_text = models.CharField(
+        max_length=150,
+        blank=True,
+        default='',
+        verbose_name=_('Watermark đóng dấu mờ trên PDF'),
+        help_text=_('Để trống nếu không đóng dấu. VD: DỰ THẢO - LƯU HÀNH NỘI BỘ.'),
+    )
+
+    # Package build state (files stored strictly in private dir outside MEDIA_ROOT)
+    last_build_status = models.CharField(
+        max_length=16,
+        choices=BUILD_STATUS_CHOICES,
+        default=BUILD_IDLE,
+        verbose_name=_('Trạng thái đóng gói'),
+    )
+    last_build_task_id = models.CharField(max_length=64, blank=True, default='')
+    last_build_message = models.TextField(blank=True, default='')
+    last_build_at = models.DateTimeField(null=True, blank=True)
+    last_build_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='built_exam_papers',
+    )
+    last_full_zip_name = models.CharField(max_length=255, blank=True, default='')
+    last_full_zip_size = models.BigIntegerField(default=0)
+    last_full_zip_encrypted = models.BooleanField(default=False)
+    last_paper_zip_name = models.CharField(max_length=255, blank=True, default='')
+    last_paper_zip_size = models.BigIntegerField(default=0)
+    last_docx_name = models.CharField(max_length=255, blank=True, default='')
+    last_pdf_name = models.CharField(max_length=255, blank=True, default='')
+    last_pdf_engine = models.CharField(max_length=32, blank=True, default='')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _('Cấu hình đề thi & Đóng gói')
+        verbose_name_plural = _('Cấu hình đề thi & Đóng gói')
+
+    def __str__(self):
+        return f'Đề thi: {self.exam.name}'
+
+    @property
+    def effective_exam_title(self):
+        return (self.exam_title or self.exam.name).strip()
+
+    @property
+    def effective_date_label(self):
+        if self.exam_date_label and self.exam_date_label.strip():
+            return self.exam_date_label.strip()
+        if self.exam.exam_date:
+            return f"Ngày thi: {self.exam.exam_date.strftime('%d/%m/%Y')}"
+        return ''
+
+
+class OfflineExamPackageLog(models.Model):
+    ACT_SAVE_PAPER = 'SAVE_PAPER'
+    ACT_BUILD_START = 'BUILD_START'
+    ACT_BUILD_OK = 'BUILD_OK'
+    ACT_BUILD_FAIL = 'BUILD_FAIL'
+    ACT_DL_FULL_ZIP = 'DOWNLOAD_FULL_ZIP'
+    ACT_DL_PAPER_ZIP = 'DOWNLOAD_PAPER_ZIP'
+    ACT_DL_DOCX = 'DOWNLOAD_DOCX'
+    ACT_DL_PDF = 'DOWNLOAD_PDF'
+    ACT_HIDE_PROBLEMS = 'HIDE_PROBLEMS'
+    ACT_PURGE_FILES = 'PURGE_FILES'
+    ACT_ACCESS_DENIED = 'ACCESS_DENIED'
+
+    ACTION_CHOICES = (
+        (ACT_SAVE_PAPER, _('Lưu cấu hình đề thi')),
+        (ACT_BUILD_START, _('Bắt đầu đóng gói gói đề')),
+        (ACT_BUILD_OK, _('Đóng gói thành công')),
+        (ACT_BUILD_FAIL, _('Đóng gói thất bại')),
+        (ACT_DL_FULL_ZIP, _('Tải Gói Hội đồng (ZIP đầy đủ)')),
+        (ACT_DL_PAPER_ZIP, _('Tải Gói Phát đề (Word + PDF)')),
+        (ACT_DL_DOCX, _('Tải file Đề Word (.docx)')),
+        (ACT_DL_PDF, _('Tải file Đề PDF (.pdf)')),
+        (ACT_HIDE_PROBLEMS, _('Ẩn hàng loạt bài thi trên CSOJ')),
+        (ACT_PURGE_FILES, _('Xóa file gói đề khỏi server')),
+        (ACT_ACCESS_DENIED, _('Từ chối truy cập trái phép')),
+    )
+
+    exam = models.ForeignKey(
+        OfflineExam,
+        on_delete=models.CASCADE,
+        related_name='package_logs',
+        verbose_name=_('Kỳ thi'),
+    )
+    action = models.CharField(max_length=24, choices=ACTION_CHOICES, db_index=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='exam_package_logs',
+    )
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    detail = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        verbose_name = _('Nhật ký bảo mật gói đề')
+        verbose_name_plural = _('Nhật ký bảo mật gói đề')
+
+    def __str__(self):
+        return f'[{self.action}] {self.exam.name} by {self.actor or "system"}'

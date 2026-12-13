@@ -3,6 +3,8 @@ from django.utils.translation import gettext_lazy as _
 
 from offline_judge.models import (
     OfflineExam,
+    OfflineExamPackageLog,
+    OfflineExamPaper,
     OfflineExamProblem,
     OfflineJudgeHistory,
     OfflineStudent,
@@ -20,10 +22,10 @@ class OfflineExamProblemInline(admin.TabularInline):
 
 @admin.register(OfflineExam)
 class OfflineExamAdmin(admin.ModelAdmin):
-    list_display = ('name', 'exam_date', 'status', 'auto_strip_freopen', 'created_by', 'created_at')
-    list_filter = ('status', 'exam_date', 'auto_strip_freopen')
+    list_display = ('name', 'exam_date', 'status', 'restrict_to_council', 'auto_strip_freopen', 'created_by', 'created_at')
+    list_filter = ('status', 'exam_date', 'restrict_to_council', 'auto_strip_freopen')
     search_fields = ('name', 'description')
-    filter_horizontal = ('allowed_languages', 'selected_judges')
+    filter_horizontal = ('allowed_languages', 'selected_judges', 'collaborators')
     readonly_fields = ('created_at', 'updated_at')
     inlines = (OfflineExamProblemInline,)
     date_hierarchy = 'exam_date'
@@ -101,3 +103,51 @@ class OfflineJudgeHistoryAdmin(admin.ModelAdmin):
     )
     raw_id_fields = ('offline_submission', 'dmoj_submission', 'triggered_by')
     readonly_fields = ('created_at',)
+
+
+@admin.register(OfflineExamPaper)
+class OfflineExamPaperAdmin(admin.ModelAdmin):
+    list_display = (
+        'exam',
+        'governing_org',
+        'subject_name',
+        'last_build_status',
+        'last_full_zip_encrypted',
+        'last_build_at',
+        'last_build_by',
+    )
+    list_filter = ('last_build_status', 'last_full_zip_encrypted', 'include_editorial', 'include_testcases')
+    search_fields = ('exam__name', 'exam_title', 'governing_org', 'subordinate_org')
+    readonly_fields = (
+        'last_build_status',
+        'last_build_task_id',
+        'last_build_message',
+        'last_build_at',
+        'last_build_by',
+        'last_full_zip_name',
+        'last_full_zip_size',
+        'last_full_zip_encrypted',
+        'last_paper_zip_name',
+        'last_paper_zip_size',
+        'last_docx_name',
+        'last_pdf_name',
+        'last_pdf_engine',
+        'updated_at',
+    )
+
+
+@admin.register(OfflineExamPackageLog)
+class OfflineExamPackageLogAdmin(admin.ModelAdmin):
+    list_display = ('created_at', 'exam', 'action', 'actor', 'ip_address', 'detail')
+    list_filter = ('action', 'exam')
+    search_fields = ('exam__name', 'actor__username', 'ip_address', 'detail')
+    readonly_fields = ('exam', 'action', 'actor', 'ip_address', 'detail', 'created_at')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return request.user.is_superuser

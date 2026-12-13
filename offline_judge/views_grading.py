@@ -8,7 +8,7 @@ from django.utils.translation import gettext as _
 from django.views import View
 
 from judge.models import Judge, Submission
-from offline_judge.mixins import OfflineJudgeAccessMixin
+from offline_judge.mixins import OfflineJudgeAccessMixin, get_accessible_exam_or_403
 from offline_judge.models import OfflineExam, OfflineExamProblem, OfflineJudgeHistory, OfflineSubmission
 from offline_judge.services.grading import (
     GradingError,
@@ -81,7 +81,7 @@ class ExamGradingDashboardView(OfflineJudgeAccessMixin, View):
     paginate_by = 50
 
     def get(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         sync_exam_results(exam)
 
         exam_problems = list(exam.exam_problems.select_related('problem').order_by('order', 'id'))
@@ -181,7 +181,7 @@ class ExamGradingDashboardView(OfflineJudgeAccessMixin, View):
 
 class ExamGradingProgressAjaxView(OfflineJudgeAccessMixin, View):
     def get(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         sync_exam_results(exam)
         summary = get_exam_grading_summary(exam)
 
@@ -220,7 +220,7 @@ class ExamGradingProgressAjaxView(OfflineJudgeAccessMixin, View):
 
 class ExamJudgeAllView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         mode = (request.POST.get('mode') or 'unjudged').strip()
 
         qs = OfflineSubmission.objects.filter(
@@ -260,7 +260,7 @@ class ExamJudgeAllView(OfflineJudgeAccessMixin, View):
 
 class ExamRecoverQueuedView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         try:
             result = recover_stuck_queued_submissions(exam, triggered_by=request.user)
         except GradingError as exc:
@@ -278,7 +278,7 @@ class ExamRecoverQueuedView(OfflineJudgeAccessMixin, View):
 
 class ExamRejudgeProblemView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         ep_id = (request.POST.get('exam_problem') or '').strip()
         if not ep_id.isdigit():
             messages.error(request, _('Vui lòng chọn bài thi cần chấm lại.'))
@@ -319,7 +319,7 @@ class ExamRejudgeProblemView(OfflineJudgeAccessMixin, View):
 
 class SubmissionRejudgeSingleView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk, sub_pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         sub = get_object_or_404(
             OfflineSubmission.objects.select_related(
                 'exam', 'student', 'exam_problem', 'exam_problem__problem',
@@ -361,7 +361,7 @@ class SubmissionRejudgeSingleView(OfflineJudgeAccessMixin, View):
 
 class SubmissionAbortView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk, sub_pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         sub = get_object_or_404(OfflineSubmission.objects.select_related('dmoj_submission'), pk=sub_pk, exam=exam)
         if not sub.dmoj_submission or sub.dmoj_submission.is_graded:
             messages.info(request, _('Bài nộp này đã chấm xong hoặc chưa gửi chấm.'))
@@ -376,7 +376,7 @@ class SubmissionAbortView(OfflineJudgeAccessMixin, View):
 
 class ExamRecalculateScoresView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         ep_id_raw = (request.POST.get('exam_problem') or '').strip()
         ep_id = int(ep_id_raw) if ep_id_raw.isdigit() else None
         try:
@@ -397,7 +397,7 @@ class ExamHistoryView(OfflineJudgeAccessMixin, View):
     paginate_by = 50
 
     def get(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         sync_exam_results(exam)
 
         exam_problems = list(exam.exam_problems.select_related('problem').order_by('order', 'id'))

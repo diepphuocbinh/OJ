@@ -72,6 +72,7 @@
             <strong>{{ _('Tự động xử lý freopen:') }}</strong> {{ _('Bật') if exam.auto_strip_freopen else _('Tắt') }}
         </div>
         <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+            <a href="{{ url('offline_judge:exam_paper', exam.pk) }}" class="button" style="font-weight: bold;"><i class="fa fa-file-word-o"></i> {{ _('Soạn & Đóng gói đề') }}</a>
             {% if exam.is_locked %}
                 <form method="post" action="{{ url('offline_judge:exam_toggle_status', exam.pk) }}" style="display: inline;">
                     {% csrf_token %}

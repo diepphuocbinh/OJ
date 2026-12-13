@@ -15,7 +15,7 @@ from django.views.generic import ListView
 from judge.models import Judge, Language, Problem
 from judge.utils.views import DiggPaginatorMixin, TitleMixin
 from offline_judge.forms import OfflineExamForm, OfflineExamProblemCreateFormSet, OfflineExamProblemFormSet
-from offline_judge.mixins import OfflineJudgeAccessMixin
+from offline_judge.mixins import OfflineJudgeAccessMixin, get_accessible_exam_or_403
 from offline_judge.models import OfflineExam, OfflineExamProblem
 
 
@@ -66,6 +66,14 @@ class ExamListView(OfflineJudgeAccessMixin, DiggPaginatorMixin, TitleMixin, List
             )
             .order_by('-exam_date', '-created_at')
         )
+        user = self.request.user
+        if not user.is_superuser:
+            qs = qs.filter(
+                Q(restrict_to_council=False)
+                | Q(created_by=user)
+                | Q(created_by__isnull=True)
+                | Q(collaborators=user)
+            ).distinct()
         q = (self.request.GET.get('q') or '').strip()
         if q:
             qs = qs.filter(Q(name__icontains=q) | Q(description__icontains=q))
@@ -135,8 +143,8 @@ class ExamCreateView(OfflineJudgeAccessMixin, View):
 class ExamEditView(OfflineJudgeAccessMixin, View):
     template_name = 'offline_judge/exam_form.html'
 
-    def _get_exam(self, pk):
-        return get_object_or_404(OfflineExam, pk=pk)
+    def _get_exam(self, request, pk):
+        return get_accessible_exam_or_403(request, pk)
 
     def _build_context(self, exam, form, problem_formset):
         ctx = _get_exam_form_extra_context(exam)
@@ -152,7 +160,7 @@ class ExamEditView(OfflineJudgeAccessMixin, View):
         return ctx
 
     def get(self, request, pk):
-        exam = self._get_exam(pk)
+        exam = self._get_exam(request, pk)
         form = OfflineExamForm(instance=exam)
         problem_formset = OfflineExamProblemFormSet(
             instance=exam,
@@ -162,7 +170,7 @@ class ExamEditView(OfflineJudgeAccessMixin, View):
         return render(request, self.template_name, self._build_context(exam, form, problem_formset))
 
     def post(self, request, pk):
-        exam = self._get_exam(pk)
+        exam = self._get_exam(request, pk)
         if exam.is_locked:
             messages.error(
                 request,
@@ -196,10 +204,12 @@ class ExamDetailView(OfflineJudgeAccessMixin, View):
     template_name = 'offline_judge/exam_detail.html'
 
     def get(self, request, pk):
+        get_accessible_exam_or_403(request, pk)
         exam = get_object_or_404(
             OfflineExam.objects.select_related('created_by').prefetch_related(
                 'allowed_languages',
                 'selected_judges',
+                'collaborators',
             ),
             pk=pk,
         )
@@ -263,7 +273,7 @@ class ExamDetailView(OfflineJudgeAccessMixin, View):
 
 class ExamToggleStatusView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         new_status = (request.POST.get('status') or '').strip()
         valid_statuses = dict(OfflineExam.STATUS_CHOICES)
         if new_status not in valid_statuses:
@@ -283,7 +293,7 @@ class ExamDeleteView(OfflineJudgeAccessMixin, View):
     template_name = 'offline_judge/exam_confirm_delete.html'
 
     def get(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         return render(
             request,
             self.template_name,
@@ -299,23 +309,26 @@ class ExamDeleteView(OfflineJudgeAccessMixin, View):
         )
 
     def post(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         if exam.is_locked:
             messages.error(request, _('Không thể xóa kỳ thi đang bị khóa (LOCKED). Hãy mở khóa trước.'))
             return redirect('offline_judge:exam_detail', pk=exam.pk)
 
         exam_name = exam.name
         temp_dir = exam.get_temp_storage_dir()
+        pkg_dir = exam.get_private_package_dir()
         exam.delete()
         if os.path.isdir(temp_dir):
             shutil.rmtree(temp_dir, ignore_errors=True)
+        if os.path.isdir(pkg_dir):
+            shutil.rmtree(pkg_dir, ignore_errors=True)
         messages.success(request, _('Đã xóa kỳ thi offline "%(name)s".') % {'name': exam_name})
         return redirect('offline_judge:exam_list')
 
 
 class ExamReorderProblemsAjaxView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         if exam.is_locked:
             return JsonResponse({'ok': False, 'error': 'Kỳ thi đang bị khóa.'}, status=400)
         try:

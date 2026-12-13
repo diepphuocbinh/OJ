@@ -11,7 +11,7 @@ from django.views import View
 
 from judge.highlight_code import highlight_code
 from judge.models import Language
-from offline_judge.mixins import OfflineJudgeAccessMixin
+from offline_judge.mixins import OfflineJudgeAccessMixin, get_accessible_exam_or_403
 from offline_judge.models import OfflineExam, OfflineExamProblem, OfflineSubmission
 from offline_judge.services.zip_import import (
     ZipImportError,
@@ -60,7 +60,7 @@ class ExamUploadReviewView(OfflineJudgeAccessMixin, View):
     paginate_by = 50
 
     def get(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         exam_problems = list(
             exam.exam_problems.select_related('problem').order_by('order', 'id')
         )
@@ -151,7 +151,7 @@ class ExamUploadReviewView(OfflineJudgeAccessMixin, View):
         )
 
     def post(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         if exam.is_locked:
             messages.error(request, _('Kỳ thi đang bị khóa (LOCKED), không thể tải lên file ZIP.'))
             return redirect('offline_judge:exam_upload_review', pk=exam.pk)
@@ -195,7 +195,7 @@ class ExamUploadReviewView(OfflineJudgeAccessMixin, View):
 
 class SubmissionInlineRemapView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk, sub_pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         sub = get_object_or_404(OfflineSubmission, pk=sub_pk, exam=exam)
         had_dmoj = sub.dmoj_submission_id is not None
         ep_id = request.POST.get('exam_problem')
@@ -233,7 +233,7 @@ class SubmissionInlineRemapView(OfflineJudgeAccessMixin, View):
 
 class SubmissionSelectPrimaryView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk, sub_pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         sub = get_object_or_404(OfflineSubmission, pk=sub_pk, exam=exam)
         try:
             select_primary_submission(sub)
@@ -256,7 +256,7 @@ class SubmissionSelectPrimaryView(OfflineJudgeAccessMixin, View):
 
 class ExamBatchRemapView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         source_stem = (request.POST.get('source_stem') or '').strip()
         target_ep_id = (request.POST.get('target_exam_problem') or '').strip()
         include_matched = request.POST.get('include_matched') == '1'
@@ -288,7 +288,7 @@ class ExamBatchRemapView(OfflineJudgeAccessMixin, View):
 
 class ExamRematchView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         try:
             count = rematch_exam_submissions(exam)
         except ZipImportError as exc:
@@ -303,7 +303,7 @@ class ExamRematchView(OfflineJudgeAccessMixin, View):
 
 class SubmissionDeleteView(OfflineJudgeAccessMixin, View):
     def post(self, request, pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         delete_all_errors = request.POST.get('delete_all_errors') == '1'
 
         if delete_all_errors:
@@ -338,7 +338,7 @@ class SubmissionSourcePreviewView(OfflineJudgeAccessMixin, View):
     template_name = 'offline_judge/source_preview_fragment.html'
 
     def get(self, request, pk, sub_pk):
-        exam = get_object_or_404(OfflineExam, pk=pk)
+        exam = get_accessible_exam_or_403(request, pk)
         sub = get_object_or_404(
             OfflineSubmission.objects.select_related('student', 'exam_problem', 'exam_problem__problem', 'language'),
             pk=sub_pk,

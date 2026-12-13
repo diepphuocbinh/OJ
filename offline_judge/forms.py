@@ -2,12 +2,14 @@ import json
 import re
 
 from django import forms
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.forms import BaseInlineFormSet, inlineformset_factory
 from django.utils.translation import gettext_lazy as _
 
 from judge.models import Judge, Language, Problem
-from offline_judge.models import OfflineExam, OfflineExamProblem, default_ext_mapping
+from offline_judge.models import OfflineExam, OfflineExamPaper, OfflineExamProblem, default_ext_mapping
 
 INVALID_IO_FILENAME_RE = re.compile(r'[/\\\x00]|\.\.')
 
@@ -30,6 +32,8 @@ class OfflineExamForm(forms.ModelForm):
             'ext_mapping',
             'selected_judges',
             'auto_strip_freopen',
+            'restrict_to_council',
+            'collaborators',
         ]
         widgets = {
             'name': forms.TextInput(attrs={'style': 'width: 100%;', 'placeholder': _('Ví dụ: Kỳ thi HSG Tin học 2026')}),
@@ -37,6 +41,7 @@ class OfflineExamForm(forms.ModelForm):
             'description': forms.Textarea(attrs={'rows': 3, 'style': 'width: 100%;'}),
             'allowed_languages': forms.SelectMultiple(attrs={'style': 'width: 100%;'}),
             'selected_judges': forms.CheckboxSelectMultiple(),
+            'collaborators': forms.SelectMultiple(attrs={'style': 'width: 100%;'}),
         }
 
     def __init__(self, *args, **kwargs):
@@ -48,6 +53,19 @@ class OfflineExamForm(forms.ModelForm):
             '-online', 'tier', 'name'
         )
         self.fields['selected_judges'].required = False
+        User = get_user_model()
+        self.fields['collaborators'].queryset = (
+            User.objects.filter(is_active=True)
+            .filter(
+                Q(is_superuser=True)
+                | Q(is_staff=True)
+                | Q(user_permissions__codename__in=('manage_exam', 'build_exam_package'))
+                | Q(groups__permissions__codename__in=('manage_exam', 'build_exam_package'))
+            )
+            .distinct()
+            .order_by('username')
+        )
+        self.fields['collaborators'].required = False
 
         if self.instance and self.instance.pk:
             current_mapping = self.instance.get_normalized_ext_mapping()
@@ -174,3 +192,52 @@ OfflineExamProblemCreateFormSet = inlineformset_factory(
     extra=1,
     can_delete=True,
 )
+
+
+class OfflineExamPaperForm(forms.ModelForm):
+    class Meta:
+        model = OfflineExamPaper
+        fields = [
+            'governing_org',
+            'subordinate_org',
+            'exam_title',
+            'exam_subtitle',
+            'subject_name',
+            'duration_text',
+            'exam_date_label',
+            'general_notes',
+            'footer_notes',
+            'include_editorial',
+            'include_reference_code',
+            'sync_code_freopen',
+            'include_testcases',
+            'test_folder_prefix',
+            'test_index_digits',
+            'pdf_watermark_text',
+        ]
+        widgets = {
+            'governing_org': forms.TextInput(attrs={'style': 'width: 100%;', 'placeholder': 'VD: BỘ GIÁO DỤC VÀ ĐÀO TẠO'}),
+            'subordinate_org': forms.TextInput(attrs={'style': 'width: 100%;', 'placeholder': 'VD: ĐỀ THI CHÍNH THỨC hoặc TRƯỜNG THPT CHUYÊN...'}),
+            'exam_title': forms.TextInput(attrs={'style': 'width: 100%;', 'placeholder': 'VD: KỲ THI CHỌN HỌC SINH GIỎI CẤP TỈNH'}),
+            'exam_subtitle': forms.TextInput(attrs={'style': 'width: 100%;', 'placeholder': 'VD: TRUNG HỌC PHỔ THÔNG NĂM HỌC 2025 - 2026'}),
+            'subject_name': forms.TextInput(attrs={'style': 'width: 100%;', 'placeholder': 'TIN HỌC'}),
+            'duration_text': forms.TextInput(attrs={'style': 'width: 100%;', 'placeholder': '180 phút (không kể thời gian giao đề)'}),
+            'exam_date_label': forms.TextInput(attrs={'style': 'width: 100%;', 'placeholder': 'VD: Ngày thi thứ nhất: 25/12/2025'}),
+            'general_notes': forms.Textarea(attrs={'rows': 5, 'style': 'width: 100%;'}),
+            'footer_notes': forms.Textarea(attrs={'rows': 2, 'style': 'width: 100%;'}),
+            'test_folder_prefix': forms.TextInput(attrs={'style': 'width: 120px;', 'placeholder': 'Test'}),
+            'test_index_digits': forms.NumberInput(attrs={'min': 1, 'max': 5, 'style': 'width: 80px;'}),
+            'pdf_watermark_text': forms.TextInput(attrs={'style': 'width: 100%;', 'placeholder': 'VD: DỰ THẢO - LƯU HÀNH NỘI BỘ (để trống nếu không đóng dấu)'}),
+        }
+
+    def clean_test_folder_prefix(self):
+        val = (self.cleaned_data.get('test_folder_prefix') or 'Test').strip()
+        if not re.match(r'^[A-Za-z0-9_-]{1,24}$', val):
+            raise ValidationError(_('Tiền tố thư mục test chỉ được gồm chữ cái, số, dấu gạch dưới hoặc gạch ngang (tối đa 24 ký tự).'))
+        return val
+
+    def clean_test_index_digits(self):
+        val = self.cleaned_data.get('test_index_digits') or 3
+        if val < 1 or val > 5:
+            raise ValidationError(_('Số chữ số đánh số test phải từ 1 đến 5 (ví dụ 3 cho Test001).'))
+        return val

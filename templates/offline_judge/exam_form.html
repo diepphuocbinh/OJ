@@ -47,11 +47,16 @@
                 allowInput: true,
             });
 
-            // 2. Select2 for allowed_languages
+            // 2. Select2 for allowed_languages & council collaborators
             $('#id_allowed_languages').select2({
                 theme: 'dmoj',
                 width: '100%',
                 placeholder: {{ _('Chọn các ngôn ngữ được phép chấm...')|tojson }},
+            });
+            $('#id_collaborators').select2({
+                theme: 'dmoj',
+                width: '100%',
+                placeholder: {{ _('Chọn giáo viên / cán bộ Hội đồng cùng quản lý đề thi này...')|tojson }},
             });
 
             // 3. Visual extension mapping editor synced with hidden ext_mapping JSON input
@@ -391,6 +396,21 @@
                     {{ form.allowed_languages.errors }}
                     {{ form.allowed_languages }}
                     <div class="helptext">{{ _('Các ngôn ngữ trong bảng ánh xạ đuôi file bên dưới sẽ tự động được thêm vào danh sách này.') }}</div>
+                </td>
+            </tr>
+            <tr>
+                <th><label for="{{ form.restrict_to_council.id_for_label }}"><i class="fa fa-shield"></i> {{ form.restrict_to_council.label }}:</label></th>
+                <td>
+                    {{ form.restrict_to_council.errors }}
+                    <label>{{ form.restrict_to_council }} {{ form.restrict_to_council.help_text }}</label>
+                </td>
+            </tr>
+            <tr>
+                <th><label for="{{ form.collaborators.id_for_label }}"><i class="fa fa-users"></i> {{ form.collaborators.label }}:</label></th>
+                <td>
+                    {{ form.collaborators.errors }}
+                    {{ form.collaborators }}
+                    <div class="helptext">{{ form.collaborators.help_text }}</div>
                 </td>
             </tr>
         </table>

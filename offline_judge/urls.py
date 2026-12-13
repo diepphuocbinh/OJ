@@ -1,6 +1,6 @@
 from django.urls import path
 
-from offline_judge import views, views_grading, views_report, views_upload
+from offline_judge import views, views_grading, views_paper, views_report, views_upload
 
 app_name = 'offline_judge'
 
@@ -61,4 +61,20 @@ urlpatterns = [
     ),
     path('<int:pk>/ranking/export-excel/', views_report.ExamExportExcelView.as_view(), name='exam_export_excel'),
     path('<int:pk>/cleanup-temp/', views_report.ExamCleanupTempView.as_view(), name='exam_cleanup_temp'),
+    # Feature 5: Exam Paper Authoring (VOI Word/PDF) & Encrypted Test/AC Package Builder
+    path('<int:pk>/paper/', views_paper.ExamPaperBuilderView.as_view(), name='exam_paper'),
+    path('<int:pk>/paper/build/', views_paper.ExamPaperBuildTriggerView.as_view(), name='exam_paper_build'),
+    path('<int:pk>/paper/progress/', views_paper.ExamPaperBuildProgressAjaxView.as_view(), name='exam_paper_progress'),
+    path(
+        '<int:pk>/paper/download/<str:artifact>/',
+        views_paper.ExamPaperDownloadView.as_view(),
+        name='exam_paper_download',
+    ),
+    path('<int:pk>/paper/hide-problems/', views_paper.ExamHideProblemsView.as_view(), name='exam_paper_hide_problems'),
+    path('<int:pk>/paper/purge/', views_paper.ExamPurgePackageView.as_view(), name='exam_paper_purge'),
+    path(
+        '<int:pk>/paper/ac-preview/<int:sub_id>/',
+        views_paper.ExamAcSourcePreviewView.as_view(),
+        name='exam_paper_ac_preview',
+    ),
 ]
