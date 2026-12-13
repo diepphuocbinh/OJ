@@ -746,6 +746,8 @@ class OfflineExamPackageLog(models.Model):
     ACT_HIDE_PROBLEMS = 'HIDE_PROBLEMS'
     ACT_PURGE_FILES = 'PURGE_FILES'
     ACT_ACCESS_DENIED = 'ACCESS_DENIED'
+    ACT_RUN_MOSS = 'RUN_MOSS'
+    ACT_DELETE_MOSS = 'DELETE_MOSS'
 
     ACTION_CHOICES = (
         (ACT_SAVE_PAPER, _('Lưu cấu hình đề thi')),
@@ -759,6 +761,8 @@ class OfflineExamPackageLog(models.Model):
         (ACT_HIDE_PROBLEMS, _('Ẩn hàng loạt bài thi trên CSOJ')),
         (ACT_PURGE_FILES, _('Xóa file gói đề khỏi server')),
         (ACT_ACCESS_DENIED, _('Từ chối truy cập trái phép')),
+        (ACT_RUN_MOSS, _('Chạy kiểm tra đạo văn MOSS')),
+        (ACT_DELETE_MOSS, _('Xóa kết quả MOSS')),
     )
 
     exam = models.ForeignKey(
@@ -786,3 +790,67 @@ class OfflineExamPackageLog(models.Model):
 
     def __str__(self):
         return f'[{self.action}] {self.exam.name} by {self.actor or "system"}'
+
+
+class OfflineExamMossResult(models.Model):
+    LANG_MAPPING = (
+        ('C++', 'cc'),
+        ('C', 'c'),
+        ('Python', 'python'),
+        ('Pascal', 'pascal'),
+        ('Java', 'java'),
+    )
+
+    exam = models.ForeignKey(
+        OfflineExam,
+        on_delete=models.CASCADE,
+        related_name='moss_results',
+        verbose_name=_('Kỳ thi offline'),
+    )
+    exam_problem = models.ForeignKey(
+        OfflineExamProblem,
+        on_delete=models.CASCADE,
+        related_name='moss_results',
+        verbose_name=_('Bài thi'),
+    )
+    language_group = models.CharField(
+        max_length=32,
+        verbose_name=_('Nhóm ngôn ngữ'),
+    )
+    submission_count = models.PositiveIntegerField(
+        default=0,
+        verbose_name=_('Số bài nộp đã quét'),
+    )
+    url = models.URLField(
+        max_length=500,
+        blank=True,
+        default='',
+        verbose_name=_('Link kết quả MOSS'),
+    )
+    error_message = models.CharField(
+        max_length=500,
+        blank=True,
+        default='',
+        verbose_name=_('Thông báo lỗi (nếu có)'),
+    )
+    triggered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='offline_moss_runs',
+        verbose_name=_('Người chạy'),
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name=_('Thời gian quét'),
+    )
+
+    class Meta:
+        ordering = ['exam_problem__order', 'id']
+        unique_together = (('exam', 'exam_problem', 'language_group'),)
+        verbose_name = _('Kết quả MOSS offline')
+        verbose_name_plural = _('Kết quả MOSS offline')
+
+    def __str__(self):
+        return f'{self.exam.name} | {self.exam_problem.effective_code} ({self.language_group}): {self.submission_count}'

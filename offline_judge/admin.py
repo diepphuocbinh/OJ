@@ -3,6 +3,7 @@ from django.utils.translation import gettext_lazy as _
 
 from offline_judge.models import (
     OfflineExam,
+    OfflineExamMossResult,
     OfflineExamPackageLog,
     OfflineExamPaper,
     OfflineExamProblem,
@@ -151,3 +152,11 @@ class OfflineExamPackageLogAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return request.user.is_superuser
+
+
+@admin.register(OfflineExamMossResult)
+class OfflineExamMossResultAdmin(admin.ModelAdmin):
+    list_display = ('exam', 'exam_problem', 'language_group', 'submission_count', 'url', 'triggered_by', 'created_at')
+    list_filter = ('exam', 'language_group')
+    search_fields = ('exam__name', 'exam_problem__custom_code', 'exam_problem__problem__code', 'url')
+    readonly_fields = ('created_at',)

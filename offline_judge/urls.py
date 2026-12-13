@@ -1,6 +1,6 @@
 from django.urls import path
 
-from offline_judge import views, views_grading, views_paper, views_report, views_upload
+from offline_judge import views, views_grading, views_moss, views_paper, views_report, views_upload
 
 app_name = 'offline_judge'
 
@@ -77,4 +77,9 @@ urlpatterns = [
         views_paper.ExamAcSourcePreviewView.as_view(),
         name='exam_paper_ac_preview',
     ),
+    # Feature 6: MOSS Plagiarism Detection for Offline Grading
+    path('<int:pk>/moss/', views_moss.ExamMossView.as_view(), name='exam_moss'),
+    path('<int:pk>/moss/run/', views_moss.ExamMossRunView.as_view(), name='exam_moss_run'),
+    path('<int:pk>/moss/progress/', views_moss.ExamMossProgressAjaxView.as_view(), name='exam_moss_progress'),
+    path('<int:pk>/moss/delete/', views_moss.ExamMossDeleteView.as_view(), name='exam_moss_delete'),
 ]
