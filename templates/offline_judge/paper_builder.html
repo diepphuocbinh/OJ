@@ -239,8 +239,8 @@
 
         <div class="oj-paper-section">
             <h3><i class="fa fa-header"></i> {{ _('2. Cấu hình đầu mục & bố cục đề thi (Chuẩn VOI)') }}</h3>
-            {% if paper_form.non_field_errors %}
-                <div class="alert alert-danger">{{ paper_form.non_field_errors }}</div>
+            {% if paper_form.non_field_errors() %}
+                <div class="alert alert-danger">{{ paper_form.non_field_errors() }}</div>
             {% endif %}
             <table class="django-as-table" style="width: 100%;">
                 <tr>
