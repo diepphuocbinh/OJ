@@ -22,6 +22,8 @@ from offline_judge.models import (
 from offline_judge.services.document_builder import (
     build_voi_docx,
     build_voi_pdf,
+    encrypt_docx_file,
+    encrypt_pdf_file,
     format_vn_points,
     format_vn_time,
 )
@@ -542,7 +544,7 @@ def build_exam_package(exam_id: int, actor_id=None, zip_password: str = ''):
         f'Thời gian làm bài: {paper.duration_text}',
         f'Ngày xuất gói    : {timezone.localtime(timezone.now()).strftime("%d/%m/%Y %H:%M:%S")}',
         f'Người đóng gói   : {actor.username if actor else "system"}',
-        f'Mã hóa ZIP       : {"AES-256 (có mật khẩu)" if zip_password else "Không mã hóa"}',
+        f'Mã hóa bảo vệ    : {"AES-256 (ZIP + Word .docx + PDF .pdf)" if zip_password else "Không mã hóa"}',
         '',
         '=== TỔNG QUAN DANH SÁCH BÀI THI ===',
     ]
@@ -568,6 +570,16 @@ def build_exam_package(exam_id: int, actor_id=None, zip_password: str = ''):
                 build_voi_docx(paper, exam_problems, ed_docx_path, is_editorial=True)
                 build_voi_pdf(paper, exam_problems, ed_docx_path, ed_pdf_path, is_editorial=True)
                 has_editorial_docs = True
+
+        # 2b. If password provided, encrypt standalone Word (.docx) and PDF (.pdf) with AES-256
+        #     (performed AFTER LibreOffice DOCX->PDF conversion so conversion reads plaintext)
+        if zip_password:
+            set_build_progress(exam_id, 47, 'Đang gắn mật khẩu bảo vệ AES-256 cho file Word (.docx) và PDF...')
+            encrypt_pdf_file(pdf_path, zip_password)
+            encrypt_docx_file(docx_path, zip_password)
+            if has_editorial_docs:
+                encrypt_pdf_file(ed_pdf_path, zip_password)
+                encrypt_docx_file(ed_docx_path, zip_password)
 
         # 3. Build Paper-Only ZIP (safe for printing room - contains ONLY exam paper Word + PDF)
         set_build_progress(exam_id, 50, 'Đang nén Gói Phát đề (chỉ Word + PDF đề thi)...')
@@ -649,7 +661,7 @@ def build_exam_package(exam_id: int, actor_id=None, zip_password: str = ''):
         summary_msg = (
             f'Đóng gói thành công {total_probs} bài ({total_codes_packed} code chuẩn 100%, '
             f'{total_tests_packed} test, PDF engine: {pdf_engine}'
-            f'{", mã hóa AES-256" if zip_password else ""}).'
+            f'{", đã gắn mật khẩu AES-256 cho ZIP + Word + PDF" if zip_password else ""}).'
         )
         paper.last_build_status = OfflineExamPaper.BUILD_SUCCESS
         paper.last_build_message = summary_msg

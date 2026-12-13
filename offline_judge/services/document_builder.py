@@ -1056,3 +1056,35 @@ def build_voi_pdf(paper, exam_problems, docx_path: str, output_pdf_path: str, is
         stamp_pdf_watermark(output_pdf_path, paper.pdf_watermark_text)
 
     return engine_used
+
+
+def encrypt_pdf_file(pdf_path: str, password: str):
+    """Encrypt a PDF file in-place using standard AES-256 user password protection."""
+    pwd = (password or '').strip()
+    if not pwd or not pdf_path or not os.path.isfile(pdf_path):
+        return False
+    writer = PdfWriter(clone_from=pdf_path)
+    writer.encrypt(user_password=pwd, algorithm='AES-256')
+    tmp_out = pdf_path + '.enc.tmp'
+    with open(tmp_out, 'wb') as f:
+        writer.write(f)
+    os.replace(tmp_out, pdf_path)
+    return True
+
+
+def encrypt_docx_file(docx_path: str, password: str):
+    """
+    Encrypt a Microsoft Word (.docx) file in-place using standard Office Open XML
+    Agile Encryption (AES-256 via msoffcrypto-tool), natively supported by Word & LibreOffice.
+    """
+    pwd = (password or '').strip()
+    if not pwd or not docx_path or not os.path.isfile(docx_path):
+        return False
+    import msoffcrypto
+
+    tmp_out = docx_path + '.enc.tmp'
+    with open(docx_path, 'rb') as in_f, open(tmp_out, 'wb') as out_f:
+        office_file = msoffcrypto.OfficeFile(in_f)
+        office_file.encrypt(pwd, out_f)
+    os.replace(tmp_out, docx_path)
+    return True

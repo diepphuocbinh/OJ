@@ -424,14 +424,14 @@
             <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; background: #f5f8fb; padding: 12px; border-radius: 4px; border: 1px solid #d9e2ec;">
                 <div>
                     <label for="id_zip_password" style="display: block; font-weight: bold; font-size: 12.5px;">
-                        <i class="fa fa-key"></i> {{ _('Mật khẩu mã hóa ZIP AES-256 (tùy chọn):') }}
+                        <i class="fa fa-key"></i> {{ _('Mật khẩu bảo vệ AES-256 cho ZIP, Word (.docx) & PDF (tùy chọn):') }}
                     </label>
                     <input type="password" id="id_zip_password" name="zip_password" autocomplete="new-password"
-                           placeholder="Để trống nếu không đặt mật khẩu" style="width: 240px;">
+                           placeholder="Để trống nếu không đặt mật khẩu" style="width: 260px;">
                 </div>
                 <div>
                     <label for="id_zip_password_confirm" style="display: block; font-weight: bold; font-size: 12.5px;">
-                        {{ _('Nhập lại mật khẩu ZIP:') }}
+                        {{ _('Nhập lại mật khẩu:') }}
                     </label>
                     <input type="password" id="id_zip_password_confirm" name="zip_password_confirm" autocomplete="new-password"
                            placeholder="Xác nhận mật khẩu" style="width: 200px;">
@@ -444,7 +444,7 @@
                 </div>
             </div>
             <div class="helptext" style="margin-top: 5px;">
-                {{ _('Mật khẩu AES-256 chỉ dùng tại thời điểm nén và KHÔNG bao giờ lưu vào CSDL hay nhật ký. Hãy ghi lại mật khẩu trước khi đóng gói.') }}
+                {{ _('Nếu nhập mật khẩu, hệ thống sẽ tự động khóa AES-256 cho cả 2 gói ZIP lẫn từng file Word (.docx) và PDF (kể cả khi tải lẻ). Mật khẩu KHÔNG bao giờ lưu vào CSDL hay nhật ký — hãy ghi lại trước khi đóng gói.') }}
             </div>
         </form>
 
@@ -518,9 +518,13 @@
                 {% if artifacts.docx.exists or artifacts.pdf.exists %}
                     <div class="oj-dl-card">
                         <div>
-                            <div style="font-weight: bold;"><i class="fa fa-file-text-o"></i> {{ _('Tải lẻ Đề thi để kiểm tra') }}</div>
+                            <div style="font-weight: bold;">
+                                <i class="fa fa-file-text-o"></i> {{ _('Tải lẻ Đề thi để kiểm tra') }}
+                                {% if paper.last_full_zip_encrypted %}<span class="oj-sec-badge oj-sec-ok">AES-256</span>{% endif %}
+                            </div>
                             <div style="font-size: 12px; color: #555; margin-top: 4px;">
                                 Mở nhanh file Word (.docx với công thức Equation) hoặc PDF để rà soát trước khi in.
+                                {% if paper.last_full_zip_encrypted %}<br><em>({{ _('Cả file Word và PDF đều yêu cầu mật khẩu khi mở') }})</em>{% endif %}
                             </div>
                         </div>
                         <div style="display: flex; gap: 6px; flex-wrap: wrap;">
