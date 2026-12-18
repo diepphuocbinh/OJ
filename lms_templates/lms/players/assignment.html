@@ -1,0 +1,115 @@
+{% extends "lms/players/base_shell.html" %}
+
+{% block shell_content %}
+    {% if prompt_html %}
+        <div class="lms-card" style="background:var(--lms-surface);">
+            <h4 style="margin-top:0;">Đề bài / Yêu cầu</h4>
+            <div>{{ prompt_html }}</div>
+        </div>
+    {% endif %}
+
+    {% if not is_staff_view %}
+        <div class="lms-card">
+            <h4 style="margin-top:0;">Nộp bài tập của bạn</h4>
+            {% if grade_entry and grade_entry.final_score is not none %}
+                <div class="alert alert-success">
+                    Điểm hiện tại: <strong>{{ grade_entry.final_score }} / {{ course_item.max_score }}</strong>
+                </div>
+            {% endif %}
+
+            <form action="{{ url('lms:assignment_submit', course_item.id) }}" method="post" enctype="multipart/form-data" class="lms-form">
+                {% csrf_token %}
+                {% if item_config.allow_text_answer is not defined or item_config.allow_text_answer %}
+                    <p>
+                        <label>Nội dung bài làm / Mã nguồn:</label>
+                        <textarea name="text_answer" rows="6" placeholder="Nhập câu trả lời hoặc dán mã nguồn..."></textarea>
+                    </p>
+                {% endif %}
+                {% if item_config.allow_link_url is not defined or item_config.allow_link_url %}
+                    <p>
+                        <label>Liên kết sản phẩm (GitHub, Drive, Slides...):</label>
+                        <input type="text" name="link_url" placeholder="https://...">
+                    </p>
+                {% endif %}
+                {% if item_config.allow_file_upload is not defined or item_config.allow_file_upload %}
+                    <p>
+                        <label>Tệp đính kèm (tối đa 20MB):</label>
+                        <input type="file" name="attachment">
+                    </p>
+                {% endif %}
+                <button type="submit" class="lms-btn lms-btn-primary"><i class="fa fa-paper-plane"></i> Nộp bài</button>
+            </form>
+        </div>
+
+        {% if my_attempts %}
+            <h4>Lịch sử nộp bài</h4>
+            <table class="lms-table">
+                <thead><tr><th>Lần</th><th>Thời gian</th><th>Tệp / Liên kết</th><th>Điểm</th><th>Nhận xét GV</th></tr></thead>
+                <tbody>
+                    {% for att in my_attempts %}
+                        <tr>
+                            <td>#{{ att.attempt_number }}</td>
+                            <td>{{ att.submitted_at.strftime('%d/%m/%Y %H:%M') if att.submitted_at else '-' }}</td>
+                            <td>
+                                {% if att.answers.file_path %}
+                                    <a href="{{ url('lms:secure_assignment_file', att.id) }}"><i class="fa fa-paperclip"></i> {{ att.answers.original_filename }}</a>
+                                {% endif %}
+                                {% if att.answers.link_url %}
+                                    <div><a href="{{ att.answers.link_url }}" target="_blank" rel="noopener noreferrer">{{ att.answers.link_url[:60] }}</a></div>
+                                {% endif %}
+                                {% if att.answers.text_answer %}
+                                    <div class="lms-muted">{{ att.answers.text_answer[:100] }}</div>
+                                {% endif %}
+                            </td>
+                            <td>{% if att.score is not none %}<strong>{{ att.score }} / {{ att.max_score }}</strong>{% else %}Chờ chấm{% endif %}</td>
+                            <td>{{ att.result_detail.teacher_feedback if att.result_detail else '' }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% endif %}
+    {% else %}
+        <h4>Danh sách bài nộp của học sinh ({{ all_submissions|length }})</h4>
+        {% if all_submissions %}
+            <table class="lms-table">
+                <thead><tr><th>Học sinh</th><th>Lần nộp</th><th>Nội dung / Tệp</th><th>Chấm điểm</th></tr></thead>
+                <tbody>
+                    {% for sub in all_submissions %}
+                        <tr>
+                            <td>
+                                <strong>{{ sub.profile.user.username }}</strong>
+                                <div class="lms-muted">{{ sub.submitted_at.strftime('%d/%m %H:%M') if sub.submitted_at else '-' }}</div>
+                            </td>
+                            <td>#{{ sub.attempt_number }}</td>
+                            <td>
+                                {% if sub.answers.file_path %}
+                                    <div><a href="{{ url('lms:secure_assignment_file', sub.id) }}"><i class="fa fa-download"></i> {{ sub.answers.original_filename }}</a></div>
+                                {% endif %}
+                                {% if sub.answers.link_url %}
+                                    <div><a href="{{ sub.answers.link_url }}" target="_blank" rel="noopener noreferrer">{{ sub.answers.link_url }}</a></div>
+                                {% endif %}
+                                {% if sub.answers.text_answer %}
+                                    <pre style="max-height:140px; overflow:auto; font-size:0.85em; margin:4px 0;">{{ sub.answers.text_answer }}</pre>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <form action="{{ url('lms:assignment_grade', sub.id) }}" method="post" style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                                    {% csrf_token %}
+                                    <input type="number" step="0.01" min="0" max="{{ course_item.max_score }}" name="score"
+                                           value="{{ sub.score if sub.score is not none else '' }}" placeholder="Điểm" required
+                                           style="width:80px; padding:4px 6px; border:1px solid var(--lms-border); border-radius:6px;">
+                                    <input type="text" name="feedback" value="{{ sub.result_detail.teacher_feedback if sub.result_detail else '' }}"
+                                           placeholder="Nhận xét..."
+                                           style="width:180px; padding:4px 6px; border:1px solid var(--lms-border); border-radius:6px;">
+                                    <button type="submit" class="lms-btn lms-btn-sm lms-btn-success">Lưu điểm</button>
+                                </form>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% else %}
+            <p class="lms-muted">Chưa có học sinh nào nộp bài.</p>
+        {% endif %}
+    {% endif %}
+{% endblock %}

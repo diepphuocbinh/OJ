@@ -1,0 +1,52 @@
+{% extends "lms/players/base_shell.html" %}
+
+{% block shell_content %}
+    {% if attempt_error %}
+        <div class="alert alert-warning">{{ attempt_error }}</div>
+    {% elif version %}
+        <div class="lms-muted" style="margin-bottom:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <span>
+                <i class="fa fa-shield"></i> Học liệu chạy cô lập trong iframe sandbox an toàn (v{{ version.version_number }}).
+            </span>
+            {% if attempt and attempt.status in ('graded', 'submitted', 'expired') %}
+                <a href="{{ url('lms:course_item_play', course_item.id) }}?new_attempt=1" class="lms-btn lms-btn-sm lms-btn-primary">
+                    <i class="fa fa-repeat"></i> Làm lượt mới
+                </a>
+            {% endif %}
+        </div>
+
+        <iframe
+            id="lms-sandbox-iframe"
+            src="{{ url('lms:secure_html_ai_asset', course_item.id, entry_file) }}"
+            sandbox="allow-scripts allow-forms"
+            style="width:100%; height:680px; border:1px solid var(--lms-border); border-radius:8px; background:#fff;"
+            referrerpolicy="no-referrer"
+        ></iframe>
+    {% else %}
+        <div class="alert alert-warning">Học liệu chưa có tệp HTML+JS.</div>
+    {% endif %}
+
+    {% if past_attempts %}
+        <div style="margin-top:16px;">
+            <h4>Lịch sử làm bài của bạn</h4>
+            <table class="lms-table">
+                <thead><tr><th>Lần</th><th>Trạng thái</th><th>Điểm</th><th>Thời gian làm</th><th>Nộp lúc</th></tr></thead>
+                <tbody>
+                    {% for att in past_attempts %}
+                        <tr>
+                            <td>#{{ att.attempt_number }}</td>
+                            <td>
+                                <span class="lms-badge{% if att.cheat_flag %} lms-badge-danger{% elif att.status == 'graded' %} lms-badge-success{% endif %}">
+                                    {{ att.get_status_display() }}
+                                </span>
+                            </td>
+                            <td>{% if att.score is not none %}{{ att.score }} / {{ att.max_score }}{% else %}-{% endif %}</td>
+                            <td>{{ att.elapsed_seconds }}s</td>
+                            <td>{{ att.submitted_at.strftime('%d/%m/%Y %H:%M') if att.submitted_at else '-' }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+{% endblock %}

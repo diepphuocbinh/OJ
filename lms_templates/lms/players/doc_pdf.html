@@ -1,0 +1,109 @@
+{% extends "lms/players/base_shell.html" %}
+
+{% block shell_content %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+        <span class="lms-badge lms-badge-primary">
+            Tiến độ đọc: <strong id="lms-reading-pct">{{ reading_log.completion_pct if reading_log else '0.00' }}%</strong>
+        </span>
+        <span class="lms-badge">
+            Thời gian đọc thực: <strong id="lms-reading-time">
+                {% if reading_log %}{{ (reading_log.active_seconds // 60) }}p {{ (reading_log.active_seconds % 60) }}s{% else %}0p 0s{% endif %}
+            </strong>
+        </span>
+        {% if item_config.min_reading_minutes %}
+            <span class="lms-muted">(Yêu cầu ≥ {{ item_config.min_reading_minutes }} phút, ≥ {{ item_config.min_pages_pct or 0 }}% trang)</span>
+        {% endif %}
+    </div>
+    <div style="display:flex; gap:6px;">
+        {% if version %}
+            <a href="{{ url('lms:secure_doc_pdf_file', course_item.id, 'original') }}" class="lms-btn lms-btn-sm">
+                <i class="fa fa-download"></i> Tải tệp gốc ({{ version.original_filename }})
+            </a>
+            {% if is_staff_view and version.conversion_status != 'ready' %}
+                <form action="{{ url('lms:doc_retry_convert', course_item.id) }}" method="post" style="display:inline;">
+                    {% csrf_token %}
+                    <button type="submit" class="lms-btn lms-btn-sm lms-btn-warning">
+                        <i class="fa fa-refresh"></i> Thử chuyển đổi PDF lại
+                    </button>
+                </form>
+            {% endif %}
+        {% endif %}
+    </div>
+</div>
+
+{% if not version %}
+    <div class="alert alert-warning">Chưa có tệp tài liệu.</div>
+{% elif version.conversion_status == 'pending' or version.conversion_status == 'processing' %}
+    <div class="alert alert-info">
+        <i class="fa fa-spinner fa-spin"></i> Đang chuyển đổi tài liệu sang PDF bằng LibreOffice. Vui lòng tải lại trang sau vài giây hoặc tải tệp gốc ở trên.
+    </div>
+{% elif version.conversion_status == 'failed' %}
+    <div class="alert alert-danger">
+        <strong>Không thể chuyển đổi sang PDF:</strong> {{ version.conversion_error }}
+    </div>
+{% else %}
+    <div style="display:flex; gap:8px; align-items:center; justify-content:center; padding:8px; background:var(--lms-surface); border:1px solid var(--lms-border); border-radius:6px 6px 0 0;">
+        <button type="button" id="pdf-prev" class="lms-btn lms-btn-sm"><i class="fa fa-chevron-left"></i> Trang trước</button>
+        <span>Trang <strong id="pdf-page-num">1</strong> / <strong id="pdf-page-count">?</strong></span>
+        <button type="button" id="pdf-next" class="lms-btn lms-btn-sm">Trang sau <i class="fa fa-chevron-right"></i></button>
+        <button type="button" id="pdf-zoom-out" class="lms-btn lms-btn-sm">-</button>
+        <button type="button" id="pdf-zoom-in" class="lms-btn lms-btn-sm">+</button>
+    </div>
+    <div style="overflow:auto; text-align:center; background:#334155; padding:12px; border-radius:0 0 6px 6px; min-height:540px;">
+        <canvas id="lms-pdf-canvas" style="max-width:100%; background:#fff; box-shadow:0 2px 10px rgba(0,0,0,0.3);"></canvas>
+    </div>
+{% endif %}
+{% endblock %}
+
+{% block shell_extra_js %}
+{% if version and version.conversion_status == 'ready' %}
+<script src="{{ static('lms/vendor/pdfjs/pdf.min.js') }}"></script>
+<script>
+(function () {
+    if (!window.pdfjsLib) return;
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "{{ static('lms/vendor/pdfjs/pdf.worker.min.js') }}";
+    var pdfUrl = "{{ url('lms:secure_doc_pdf_file', course_item.id, 'pdf') }}";
+    var canvas = document.getElementById('lms-pdf-canvas');
+    if (!canvas) return;
+    var ctx = canvas.getContext('2d');
+    var pdfDoc = null, pageNum = 1, scale = 1.25;
+
+    function renderPage(num) {
+        pdfDoc.getPage(num).then(function (page) {
+            var viewport = page.getViewport({ scale: scale });
+            canvas.height = viewport.height;
+            canvas.width = viewport.width;
+            page.render({ canvasContext: ctx, viewport: viewport });
+            document.getElementById('pdf-page-num').textContent = num;
+            if (window.lmsReadingState) {
+                window.lmsReadingState.currentPage = num;
+                window.lmsReadingState.totalPages = pdfDoc.numPages;
+            }
+            if (window.lmsMarkReadingInteraction) window.lmsMarkReadingInteraction();
+        });
+    }
+
+    pdfjsLib.getDocument(pdfUrl).promise.then(function (doc) {
+        pdfDoc = doc;
+        document.getElementById('pdf-page-count').textContent = doc.numPages;
+        if (window.lmsReadingState) window.lmsReadingState.totalPages = doc.numPages;
+        renderPage(pageNum);
+    });
+
+    document.getElementById('pdf-prev').addEventListener('click', function () {
+        if (pdfDoc && pageNum > 1) { pageNum--; renderPage(pageNum); }
+    });
+    document.getElementById('pdf-next').addEventListener('click', function () {
+        if (pdfDoc && pageNum < pdfDoc.numPages) { pageNum++; renderPage(pageNum); }
+    });
+    document.getElementById('pdf-zoom-in').addEventListener('click', function () {
+        scale = Math.min(2.5, scale + 0.2); if (pdfDoc) renderPage(pageNum);
+    });
+    document.getElementById('pdf-zoom-out').addEventListener('click', function () {
+        scale = Math.max(0.6, scale - 0.2); if (pdfDoc) renderPage(pageNum);
+    });
+})();
+</script>
+{% endif %}
+{% endblock %}

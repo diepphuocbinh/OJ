@@ -1,0 +1,521 @@
+"""Phase 2 API endpoints and permission-checked secure asset serving views."""
+
+from decimal import Decimal, ROUND_HALF_UP
+import json
+import mimetypes
+import os
+from urllib.parse import urlparse
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect
+from django.utils import timezone
+from django.views.decorators.clickjacking import xframe_options_sameorigin
+from django.views.decorators.http import require_GET, require_POST
+
+from lms.models import AntiCheatLog, Attempt, CourseItem, GradeEntry, ReadingLog
+from lms.permissions import can_access_course_item, get_profile, is_class_staff
+from lms.services.grading import (
+    effective_item_config,
+    submit_attempt_score,
+    sync_attempts_to_grade_entry,
+    sync_reading_to_grade_entry,
+)
+from lms.services.storage import (
+    ASSIGNMENT_ALLOWED_EXTS,
+    MAX_ASSIGNMENT_UPLOAD_BYTES,
+    safe_resolve_private_path,
+    save_uploaded_private_file,
+)
+from lms.tasks import enqueue_office_conversion
+
+
+MIN_PING_GAP_SECONDS = 8
+MAX_PING_DELTA_SECONDS = 35
+
+
+def _parse_json_body(request):
+    try:
+        return json.loads(request.body.decode('utf-8') or '{}')
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
+@login_required
+@require_POST
+def api_attempt_submit(request, attempt_id):
+    """Receive & strictly validate score submission from HTML AI postMessage (or shell)."""
+    profile = get_profile(request.user)
+    attempt = get_object_or_404(Attempt.objects.select_related('course_item__resource', 'course_item__module__course'), pk=attempt_id)
+    if not profile or attempt.profile_id != profile.id:
+        return JsonResponse({'ok': False, 'error': 'Không có quyền nộp bài cho phiên này.'}, status=403)
+
+    data = _parse_json_body(request)
+    if data is None:
+        return JsonResponse({'ok': False, 'error': 'Payload JSON không hợp lệ.'}, status=400)
+
+    token = (data.get('attemptToken') or data.get('attempt_token') or '').strip()
+    if token != attempt.attempt_token:
+        return JsonResponse({'ok': False, 'error': 'Mã phiên làm bài (attemptToken) không hợp lệ.'}, status=403)
+
+    raw_score = data.get('score')
+    raw_max = data.get('maxScore', data.get('max_score', float(attempt.max_score)))
+    if raw_score is None:
+        return JsonResponse({'ok': False, 'error': 'Thiếu trường score.'}, status=400)
+
+    ok, msg = submit_attempt_score(
+        attempt,
+        raw_score=raw_score,
+        raw_max_score=raw_max,
+        answers=data.get('answers', {}),
+        detail=data.get('detail', {}),
+    )
+    if not ok:
+        return JsonResponse({'ok': False, 'error': msg, 'status': attempt.status}, status=400)
+
+    return JsonResponse({
+        'ok': True,
+        'message': msg,
+        'score': str(attempt.score),
+        'max_score': str(attempt.max_score),
+        'status': attempt.status,
+        'cheat_flag': attempt.cheat_flag,
+    })
+
+
+@login_required
+@require_POST
+def api_attempt_progress(request, attempt_id):
+    """Save intermediate progress or client state (CSOJ_LMS_PROGRESS / CSOJ_LMS_SAVE_STATE)."""
+    profile = get_profile(request.user)
+    attempt = get_object_or_404(Attempt, pk=attempt_id)
+    if not profile or attempt.profile_id != profile.id:
+        return JsonResponse({'ok': False, 'error': 'Forbidden'}, status=403)
+    if attempt.status != 'in_progress':
+        return JsonResponse({'ok': False, 'error': 'Phiên làm bài không còn mở.'}, status=400)
+
+    data = _parse_json_body(request)
+    if data is None:
+        return JsonResponse({'ok': False, 'error': 'Invalid JSON'}, status=400)
+    token = (data.get('attemptToken') or data.get('attempt_token') or '').strip()
+    if token != attempt.attempt_token:
+        return JsonResponse({'ok': False, 'error': 'Invalid attemptToken'}, status=403)
+
+    updated_fields = ['updated_at']
+    if 'progressPct' in data or 'progress_pct' in data:
+        try:
+            pct = Decimal(str(data.get('progressPct', data.get('progress_pct', 0))))
+            pct = max(Decimal('0'), min(Decimal('100'), pct)).quantize(Decimal('0.01'))
+            attempt.progress_pct = pct
+            updated_fields.append('progress_pct')
+        except Exception:
+            pass
+    if 'state' in data:
+        ans = dict(attempt.answers or {})
+        ans['saved_state'] = data['state']
+        attempt.answers = ans
+        updated_fields.append('answers')
+
+    attempt.save(update_fields=updated_fields)
+    return JsonResponse({'ok': True, 'progress_pct': str(attempt.progress_pct)})
+
+
+@login_required
+@require_POST
+def api_anti_cheat(request):
+    """Record AntiCheatLog events and auto-lock attempt when exceeding max_tab_switches."""
+    profile = get_profile(request.user)
+    if not profile:
+        return JsonResponse({'ok': False, 'error': 'Unauthorized'}, status=403)
+
+    data = _parse_json_body(request)
+    if data is None:
+        return JsonResponse({'ok': False, 'error': 'Invalid JSON'}, status=400)
+
+    item_id = data.get('course_item_id')
+    attempt_id = data.get('attempt_id')
+    event_type = data.get('event_type', 'tab_switch')
+    detail = str(data.get('detail', ''))[:500]
+
+    valid_types = {c[0] for c in AntiCheatLog.EVENT_TYPE_CHOICES}
+    if event_type not in valid_types:
+        event_type = 'tab_switch'
+
+    course_item = get_object_or_404(CourseItem.objects.select_related('resource', 'module__course'), pk=item_id)
+    if not can_access_course_item(request.user, course_item):
+        return JsonResponse({'ok': False, 'error': 'Forbidden'}, status=403)
+
+    attempt = None
+    if attempt_id:
+        attempt = Attempt.objects.filter(pk=attempt_id, course_item=course_item, profile=profile).first()
+
+    AntiCheatLog.objects.create(
+        attempt=attempt,
+        profile=profile,
+        course_item=course_item,
+        event_type=event_type,
+        detail=detail,
+    )
+
+    cfg = effective_item_config(course_item)
+    max_switches = int(cfg.get('max_tab_switches') or 0)
+    violation_count = AntiCheatLog.objects.filter(
+        course_item=course_item,
+        profile=profile,
+        attempt=attempt,
+        event_type__in=('tab_switch', 'window_blur', 'exit_fullscreen'),
+    ).count()
+
+    locked = False
+    if attempt and attempt.status == 'in_progress' and max_switches > 0 and violation_count >= max_switches:
+        attempt.status = 'locked'
+        attempt.cheat_flag = True
+        attempt.submitted_at = timezone.now()
+        attempt.save(update_fields=['status', 'cheat_flag', 'submitted_at', 'updated_at'])
+        AntiCheatLog.objects.create(
+            attempt=attempt,
+            profile=profile,
+            course_item=course_item,
+            event_type='auto_locked',
+            detail=f'Tự động khóa sau {violation_count}/{max_switches} lần vi phạm.',
+        )
+        sync_attempts_to_grade_entry(course_item, profile)
+        locked = True
+
+    return JsonResponse({
+        'ok': True,
+        'violation_count': violation_count,
+        'max_tab_switches': max_switches,
+        'locked': locked,
+    })
+
+
+@login_required
+@require_POST
+def api_reading_ping(request):
+    """Active Reading Heartbeat endpoint with server-side anti-spam delta clamping and pages_visited tracking."""
+    profile = get_profile(request.user)
+    if not profile:
+        return JsonResponse({'ok': False, 'error': 'Unauthorized'}, status=403)
+
+    data = _parse_json_body(request)
+    if data is None:
+        return JsonResponse({'ok': False, 'error': 'Invalid JSON'}, status=400)
+
+    item_id = data.get('course_item_id')
+    course_item = get_object_or_404(CourseItem.objects.select_related('resource', 'module__course'), pk=item_id)
+    if not can_access_course_item(request.user, course_item):
+        return JsonResponse({'ok': False, 'error': 'Forbidden'}, status=403)
+
+    try:
+        current_page = max(1, int(data.get('current_page', 1)))
+        total_pages = max(1, int(data.get('total_pages', 1)))
+    except (TypeError, ValueError):
+        return JsonResponse({'ok': False, 'error': 'Số trang không hợp lệ.'}, status=400)
+    current_page = min(current_page, total_pages)
+
+    now = timezone.now()
+    log, created = ReadingLog.objects.get_or_create(
+        course_item=course_item,
+        profile=profile,
+        defaults={
+            'resource_version': course_item.effective_version,
+            'total_pages': total_pages,
+            'max_page_reached': current_page,
+            'pages_visited': {str(current_page): 0},
+        },
+    )
+
+    delta_added = 0
+    throttled = False
+    if created or not log.last_ping_at:
+        # Initial ping credits a modest baseline (15s) or 0 if rapid
+        delta_added = 15
+    else:
+        elapsed = (now - log.last_ping_at).total_seconds()
+        if elapsed < MIN_PING_GAP_SECONDS:
+            throttled = True
+            delta_added = 0
+        else:
+            delta_added = int(min(elapsed, MAX_PING_DELTA_SECONDS))
+
+    if not throttled:
+        log.active_seconds += delta_added
+        log.last_ping_at = now
+
+    log.total_pages = max(log.total_pages, total_pages)
+    log.max_page_reached = max(log.max_page_reached, current_page)
+
+    pages_visited = dict(log.pages_visited or {})
+    page_key = str(current_page)
+    pages_visited[page_key] = int(pages_visited.get(page_key, 0)) + delta_added
+    log.pages_visited = pages_visited
+
+    # Completion % based on distinct visited pages (not just jumping to last page!)
+    visited_count = sum(1 for _k, secs in pages_visited.items() if secs >= 5)
+    if visited_count == 0 and len(pages_visited) > 0:
+        visited_count = len(pages_visited)
+    pct = (Decimal(visited_count) / Decimal(log.total_pages)) * Decimal('100')
+    log.completion_pct = min(Decimal('100.00'), pct).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    log.save()
+
+    sync_reading_to_grade_entry(course_item, profile, log)
+
+    return JsonResponse({
+        'ok': True,
+        'throttled': throttled,
+        'delta_added': delta_added,
+        'active_seconds': log.active_seconds,
+        'max_page_reached': log.max_page_reached,
+        'total_pages': log.total_pages,
+        'visited_pages_count': visited_count,
+        'completion_pct': str(log.completion_pct),
+    })
+
+
+@login_required
+@require_POST
+def api_embed_self_complete(request, item_id):
+    """Allow student to self-confirm completion on an embed_url CourseItem when enabled."""
+    course_item = get_object_or_404(CourseItem.objects.select_related('resource', 'module__course'), pk=item_id)
+    if not can_access_course_item(request.user, course_item):
+        raise PermissionDenied('Không có quyền truy cập mục này.')
+
+    cfg = effective_item_config(course_item)
+    if not cfg.get('allow_self_complete', True):
+        messages.error(request, 'Giáo viên đã tắt tự xác nhận hoàn thành cho bài này.')
+        return redirect('lms:course_item_play', item_id=course_item.id)
+
+    profile = get_profile(request.user)
+    classroom = course_item.classroom
+    if classroom and profile:
+        now = timezone.now()
+        GradeEntry.objects.update_or_create(
+            course_item=course_item,
+            profile=profile,
+            defaults={
+                'classroom': classroom,
+                'source_type': 'embed_url',
+                'raw_score': course_item.max_score,
+                'max_score': course_item.max_score,
+                'normalized_score': course_item.max_score,
+                'status': 'graded',
+                'is_late': bool(course_item.due_at and now > course_item.due_at),
+                'completed_at': now,
+                'synced_at': now,
+                'detail': {'self_completed': True},
+            },
+        )
+        messages.success(request, 'Đã xác nhận hoàn thành bài học.')
+    return redirect('lms:course_item_play', item_id=course_item.id)
+
+
+@login_required
+@require_POST
+def assignment_submit_view(request, item_id):
+    """Student submission for free-form Assignment (text, link, and/or file attachment)."""
+    course_item = get_object_or_404(CourseItem.objects.select_related('resource', 'module__course'), pk=item_id)
+    if not can_access_course_item(request.user, course_item):
+        raise PermissionDenied('Không có quyền nộp bài tập này.')
+
+    profile = get_profile(request.user)
+    cfg = effective_item_config(course_item)
+    text_answer = (request.POST.get('text_answer') or '').strip() if cfg.get('allow_text_answer', True) else ''
+    link_url = (request.POST.get('link_url') or '').strip() if cfg.get('allow_link_url', True) else ''
+    uploaded = request.FILES.get('attachment') if cfg.get('allow_file_upload', True) else None
+
+    if link_url:
+        parsed = urlparse(link_url)
+        if parsed.scheme not in ('http', 'https'):
+            messages.error(request, 'Liên kết nộp bài phải bắt đầu bằng http:// hoặc https://.')
+            return redirect('lms:course_item_play', item_id=course_item.id)
+
+    if not text_answer and not link_url and not uploaded:
+        messages.error(request, 'Vui lòng nhập nội dung, dán liên kết hoặc đính kèm tệp trước khi nộp.')
+        return redirect('lms:course_item_play', item_id=course_item.id)
+
+    file_rel = ''
+    orig_name = ''
+    if uploaded:
+        try:
+            file_rel, orig_name = save_uploaded_private_file(
+                uploaded,
+                subdir=os.path.join('assignments', f'item_{course_item.id}', f'u_{profile.id}'),
+                allowed_exts=ASSIGNMENT_ALLOWED_EXTS,
+                max_bytes=MAX_ASSIGNMENT_UPLOAD_BYTES,
+            )
+        except ValidationError as exc:
+            messages.error(request, '; '.join(exc.messages))
+            return redirect('lms:course_item_play', item_id=course_item.id)
+
+    now = timezone.now()
+    next_num = Attempt.objects.filter(course_item=course_item, profile=profile).count() + 1
+    Attempt.objects.create(
+        course_item=course_item,
+        profile=profile,
+        resource_version=course_item.effective_version,
+        attempt_number=next_num,
+        status='submitted',
+        started_at=now,
+        submitted_at=now,
+        max_score=course_item.max_score,
+        is_late=bool(course_item.due_at and now > course_item.due_at),
+        answers={
+            'text_answer': text_answer,
+            'link_url': link_url,
+            'file_path': file_rel,
+            'original_filename': orig_name,
+        },
+    )
+    sync_attempts_to_grade_entry(course_item, profile)
+    messages.success(request, f'Đã nộp bài tập thành công (lần nộp #{next_num}).')
+    return redirect('lms:course_item_play', item_id=course_item.id)
+
+
+@login_required
+@require_POST
+def assignment_grade_view(request, attempt_id):
+    """Teacher manual grading for an Assignment attempt."""
+    attempt = get_object_or_404(Attempt.objects.select_related('course_item__module__course', 'profile'), pk=attempt_id)
+    classroom = attempt.course_item.classroom
+    if not classroom or not is_class_staff(request.user, classroom):
+        raise PermissionDenied('Chỉ giáo viên/trợ giảng lớp mới được chấm bài.')
+
+    try:
+        score = Decimal(str(request.POST.get('score', ''))).quantize(Decimal('0.01'))
+    except Exception:
+        messages.error(request, 'Điểm số không hợp lệ.')
+        return redirect('lms:course_item_play', item_id=attempt.course_item_id)
+
+    if score < 0 or score > attempt.course_item.max_score:
+        messages.error(request, f'Điểm phải nằm trong [0, {attempt.course_item.max_score}].')
+        return redirect('lms:course_item_play', item_id=attempt.course_item_id)
+
+    feedback = (request.POST.get('feedback') or '').strip()
+    attempt.score = score
+    attempt.max_score = attempt.course_item.max_score
+    attempt.status = 'graded'
+    detail = dict(attempt.result_detail or {})
+    detail['teacher_feedback'] = feedback
+    detail['graded_by'] = request.user.username
+    attempt.result_detail = detail
+    attempt.save(update_fields=['score', 'max_score', 'status', 'result_detail', 'updated_at'])
+
+    sync_attempts_to_grade_entry(attempt.course_item, attempt.profile)
+    messages.success(request, f'Đã chấm {score}/{attempt.max_score} cho {attempt.profile.user.username}.')
+    return redirect('lms:course_item_play', item_id=attempt.course_item_id)
+
+
+@login_required
+@require_GET
+@xframe_options_sameorigin
+def secure_html_ai_asset(request, item_id, asset_path):
+    """Serve HTML+JS package assets from private storage with strict CSP sandbox headers."""
+    course_item = get_object_or_404(
+        CourseItem.objects.select_related('module__course', 'resource', 'pinned_version'),
+        pk=item_id,
+    )
+    if not can_access_course_item(request.user, course_item):
+        raise PermissionDenied('Không có quyền truy cập học liệu này.')
+
+    version = course_item.effective_version
+    if not version or not version.file_path:
+        raise Http404('Không tìm thấy gói học liệu.')
+
+    package_root = safe_resolve_private_path(version.file_path)
+    try:
+        target_abs = safe_resolve_private_path(os.path.join(version.file_path, asset_path))
+    except ValidationError:
+        raise Http404('Đường dẫn không hợp lệ.')
+
+    if not target_abs.startswith(package_root + os.sep) or not os.path.isfile(target_abs):
+        raise Http404('Tệp không tồn tại.')
+
+    content_type, _ = mimetypes.guess_type(target_abs)
+    response = FileResponse(open(target_abs, 'rb'), content_type=content_type or 'application/octet-stream')
+    # Critical security defense-in-depth: even if opened in a new tab directly, CSP enforces sandbox!
+    response['Content-Security-Policy'] = 'sandbox allow-scripts allow-forms;'
+    # Allow opaque-origin ("null") sandboxed iframe to fetch sibling assets (JSON/CSS/JS) inside zip packages
+    response['Access-Control-Allow-Origin'] = '*'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
+@login_required
+@require_GET
+@xframe_options_sameorigin
+def secure_doc_pdf_file(request, item_id, kind='pdf'):
+    """Serve converted PDF or original DOCX/PPTX/PDF after strict RBAC check."""
+    course_item = get_object_or_404(
+        CourseItem.objects.select_related('module__course', 'resource', 'pinned_version'),
+        pk=item_id,
+    )
+    if not can_access_course_item(request.user, course_item):
+        raise PermissionDenied('Không có quyền truy cập tài liệu này.')
+
+    version = course_item.effective_version
+    if not version:
+        raise Http404('Không tìm thấy tài liệu.')
+
+    if kind == 'original':
+        rel_path = version.file_path
+        as_attachment = True
+        filename = version.original_filename or os.path.basename(rel_path)
+    else:
+        rel_path = (version.payload or {}).get('pdf_path') or ''
+        as_attachment = False
+        filename = os.path.basename(rel_path) or 'document.pdf'
+
+    if not rel_path:
+        raise Http404('Tệp PDF chưa sẵn sàng.')
+    try:
+        abs_path = safe_resolve_private_path(rel_path)
+    except ValidationError:
+        raise Http404('Đường dẫn không hợp lệ.')
+    if not os.path.isfile(abs_path):
+        raise Http404('Tệp không tồn tại trên đĩa.')
+
+    content_type = 'application/pdf' if kind == 'pdf' else (mimetypes.guess_type(abs_path)[0] or 'application/octet-stream')
+    resp = FileResponse(open(abs_path, 'rb'), as_attachment=as_attachment, filename=filename, content_type=content_type)
+    resp['X-Content-Type-Options'] = 'nosniff'
+    return resp
+
+
+@login_required
+@require_POST
+def doc_retry_convert(request, item_id):
+    course_item = get_object_or_404(CourseItem.objects.select_related('module__course', 'resource', 'pinned_version'), pk=item_id)
+    classroom = course_item.classroom
+    if not classroom or not is_class_staff(request.user, classroom):
+        raise PermissionDenied('Chỉ giáo viên mới được thử chuyển đổi lại.')
+    version = course_item.effective_version
+    if version:
+        enqueue_office_conversion(version)
+        messages.info(request, 'Đã gửi yêu cầu chuyển đổi tài liệu sang PDF.')
+    return redirect('lms:course_item_play', item_id=course_item.id)
+
+
+@login_required
+@require_GET
+def secure_assignment_file(request, attempt_id):
+    """Download student assignment attachment (only owning student or classroom staff)."""
+    attempt = get_object_or_404(Attempt.objects.select_related('course_item__module__course'), pk=attempt_id)
+    profile = get_profile(request.user)
+    classroom = attempt.course_item.classroom
+    is_owner = bool(profile and attempt.profile_id == profile.id)
+    is_staff = bool(classroom and is_class_staff(request.user, classroom))
+    if not (is_owner or is_staff):
+        raise PermissionDenied('Không có quyền tải tệp nộp bài này.')
+
+    rel_path = (attempt.answers or {}).get('file_path')
+    orig_name = (attempt.answers or {}).get('original_filename') or 'submission'
+    if not rel_path:
+        raise Http404('Bài nộp không có tệp đính kèm.')
+    abs_path = safe_resolve_private_path(rel_path)
+    if not os.path.isfile(abs_path):
+        raise Http404('Tệp đính kèm không tồn tại.')
+    resp = FileResponse(open(abs_path, 'rb'), as_attachment=True, filename=orig_name)
+    resp['X-Content-Type-Options'] = 'nosniff'
+    return resp

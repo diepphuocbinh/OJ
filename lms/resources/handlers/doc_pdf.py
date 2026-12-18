@@ -1,0 +1,128 @@
+"""Resource handler for PDF, DOCX, PPTX documents with LibreOffice Celery conversion & PDF.js reading telemetry."""
+
+import os
+
+from django import forms
+from django.shortcuts import render
+
+from lms.models import ReadingLog
+from lms.permissions import get_profile, is_class_staff
+from lms.resources.base import BaseResourceHandler
+from lms.resources.registry import register_handler
+from lms.services.grading import effective_item_config
+from lms.services.shortcodes import render_lms_shortcodes
+from lms.services.storage import DOC_ALLOWED_EXTS, MAX_DOC_UPLOAD_BYTES, save_uploaded_private_file
+from lms.tasks import count_pdf_pages, enqueue_office_conversion
+from lms.services.storage import safe_resolve_private_path
+
+
+class DocPdfResourceForm(forms.Form):
+    document_file = forms.FileField(
+        label='Tệp tài liệu (.pdf, .docx, .pptx)',
+        help_text='Tối đa 30MB. Tệp Word/PowerPoint sẽ tự chuyển đổi sang PDF qua LibreOffice để đọc trực tiếp trên trình duyệt.',
+    )
+    min_reading_minutes = forms.IntegerField(
+        min_value=0,
+        required=False,
+        initial=2,
+        label='Thời gian đọc tối thiểu mặc định (phút)',
+    )
+    min_pages_pct = forms.IntegerField(
+        min_value=0,
+        max_value=100,
+        required=False,
+        initial=80,
+        label='% số trang cần đọc tối thiểu',
+    )
+
+
+@register_handler
+class DocPdfHandler(BaseResourceHandler):
+    code = 'doc_pdf'
+    label = 'Tài liệu PDF / Word / PPTX'
+    description = 'Học liệu văn bản & slide trình chiếu, hiển thị qua PDF.js local và đo thời gian đọc thực tế.'
+    category = 'document'
+    icon = 'fa-file-pdf-o'
+    color = '#dc2626'
+
+    supports_timer = False
+    supports_anti_cheat = False
+    supports_auto_grade = True
+    supports_reading_track = True
+    supports_rubric = False
+
+    def get_form_class(self):
+        return DocPdfResourceForm
+
+    def on_save(self, resource, cleaned_data, uploaded_files=None, user=None):
+        uploaded = cleaned_data.get('document_file') or (uploaded_files.get('document_file') if uploaded_files else None)
+        if not uploaded:
+            raise forms.ValidationError('Vui lòng chọn tệp PDF, DOCX hoặc PPTX.')
+
+        rel_path, orig_name = save_uploaded_private_file(
+            uploaded,
+            subdir=os.path.join('doc_pdf', f'res_{resource.id}'),
+            allowed_exts=DOC_ALLOWED_EXTS,
+            max_bytes=MAX_DOC_UPLOAD_BYTES,
+        )
+        ext = os.path.splitext(orig_name)[1].lower()
+        is_pdf = (ext == '.pdf')
+
+        cfg = dict(resource.config or {})
+        cfg.update({
+            'min_reading_minutes': int(cleaned_data.get('min_reading_minutes') or 0),
+            'min_pages_pct': int(cleaned_data.get('min_pages_pct') or 80),
+        })
+        resource.config = cfg
+        resource.save(update_fields=['config', 'updated_at'])
+
+        payload = {'original_ext': ext}
+        page_count = 0
+        if is_pdf:
+            payload['pdf_path'] = rel_path
+            page_count = count_pdf_pages(safe_resolve_private_path(rel_path))
+
+        profile = getattr(user, 'profile', None) if user else resource.owner
+        version = resource.create_new_version(
+            file_path=rel_path,
+            original_filename=orig_name,
+            storage_backend='private',
+            payload=payload,
+            config_snapshot=cfg,
+            changelog=f'Tải lên tài liệu: {orig_name}',
+            conversion_status='ready' if is_pdf else 'pending',
+            created_by=profile,
+        )
+        if page_count:
+            version.page_count = page_count
+            version.save(update_fields=['page_count'])
+
+        if not is_pdf:
+            enqueue_office_conversion(version)
+
+        return version
+
+    def render_player(self, request, course_item, attempt=None, extra_context=None):
+        profile = get_profile(request.user)
+        version = course_item.effective_version
+        cfg = effective_item_config(course_item)
+        reading_log = (
+            ReadingLog.objects.filter(course_item=course_item, profile=profile).first()
+            if profile else None
+        )
+        ctx = {
+            'title': course_item.display_title,
+            'course_item': course_item,
+            'classroom': course_item.classroom,
+            'version': version,
+            'reading_log': reading_log,
+            'item_config': cfg,
+            'instructions_html': render_lms_shortcodes(course_item.instructions, request.user, course_item.classroom),
+            'is_staff_view': bool(course_item.classroom and is_class_staff(request.user, course_item.classroom)),
+            'handler': self,
+            'enable_postmessage': False,
+            'enable_reading_heartbeat': bool(version and version.conversion_status == 'ready'),
+        }
+        if extra_context:
+            ctx.update(extra_context)
+        return render(request, 'lms/players/doc_pdf.html', ctx)

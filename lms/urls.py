@@ -1,6 +1,6 @@
 from django.urls import path
 
-from lms.views import classroom, course_builder, dashboard, library, organization, player
+from lms.views import api, classroom, course_builder, dashboard, library, organization, player
 
 app_name = 'lms'
 
@@ -49,6 +49,19 @@ urlpatterns = [
 
     # Player
     path('play/<int:item_id>/', player.course_item_play, name='course_item_play'),
+
+    # Phase 2 APIs & Secure Asset Serving
+    path('api/attempt/<int:attempt_id>/submit/', api.api_attempt_submit, name='api_attempt_submit'),
+    path('api/attempt/<int:attempt_id>/progress/', api.api_attempt_progress, name='api_attempt_progress'),
+    path('api/anti-cheat/', api.api_anti_cheat, name='api_anti_cheat'),
+    path('api/reading-ping/', api.api_reading_ping, name='api_reading_ping'),
+    path('api/embed/<int:item_id>/complete/', api.api_embed_self_complete, name='api_embed_self_complete'),
+    path('assignment/<int:item_id>/submit/', api.assignment_submit_view, name='assignment_submit'),
+    path('assignment/attempt/<int:attempt_id>/grade/', api.assignment_grade_view, name='assignment_grade'),
+    path('doc/<int:item_id>/retry-convert/', api.doc_retry_convert, name='doc_retry_convert'),
+    path('secure/html/<int:item_id>/<path:asset_path>', api.secure_html_ai_asset, name='secure_html_ai_asset'),
+    path('secure/doc/<int:item_id>/<str:kind>/', api.secure_doc_pdf_file, name='secure_doc_pdf_file'),
+    path('secure/assignment/<int:attempt_id>/file/', api.secure_assignment_file, name='secure_assignment_file'),
 
     # Organization Hub (Departments, Subjects, Topics)
     path('org-hub/', organization.organization_hub, name='organization_hub'),

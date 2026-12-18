@@ -1,0 +1,102 @@
+"""Free-form Assignment / Project handler (file, text/code, or link submission + manual/Rubric grading)."""
+
+from django import forms
+from django.shortcuts import render
+
+from lms.models import Attempt, GradeEntry
+from lms.permissions import get_profile, is_class_staff
+from lms.resources.base import BaseResourceHandler
+from lms.resources.registry import register_handler
+from lms.services.grading import effective_item_config
+from lms.services.shortcodes import render_lms_shortcodes
+
+
+class AssignmentResourceForm(forms.Form):
+    prompt_body = forms.CharField(
+        widget=forms.Textarea(attrs={'rows': 5}),
+        required=False,
+        label='Yêu cầu đề bài / Dự án',
+        help_text='Hỗ trợ shortcode [[res:ID]], [[problem:CODE]].',
+    )
+    allow_file_upload = forms.BooleanField(required=False, initial=True, label='Cho phép nộp tệp đính kèm')
+    allow_text_answer = forms.BooleanField(required=False, initial=True, label='Cho phép nhập văn bản / mã nguồn')
+    allow_link_url = forms.BooleanField(required=False, initial=True, label='Cho phép nộp liên kết (GitHub/Drive...)')
+
+
+@register_handler
+class AssignmentHandler(BaseResourceHandler):
+    code = 'assignment'
+    label = 'Bài tập nộp tệp / Dự án'
+    description = 'Giao bài tập tự do, thực hành hoặc dự án (nộp file, văn bản hoặc liên kết), chấm tay hoặc theo Rubric & Đánh giá chéo.'
+    category = 'assessment'
+    icon = 'fa-upload'
+    color = '#2563eb'
+
+    supports_timer = False
+    supports_anti_cheat = False
+    supports_auto_grade = False
+    supports_reading_track = False
+    supports_rubric = True
+
+    def get_form_class(self):
+        return AssignmentResourceForm
+
+    def on_save(self, resource, cleaned_data, uploaded_files=None, user=None):
+        cfg = dict(resource.config or {})
+        cfg.update({
+            'allow_file_upload': bool(cleaned_data.get('allow_file_upload', True)),
+            'allow_text_answer': bool(cleaned_data.get('allow_text_answer', True)),
+            'allow_link_url': bool(cleaned_data.get('allow_link_url', True)),
+        })
+        resource.config = cfg
+        resource.save(update_fields=['config', 'updated_at'])
+
+        profile = getattr(user, 'profile', None) if user else resource.owner
+        return resource.create_new_version(
+            payload={'prompt_body': cleaned_data.get('prompt_body', '')},
+            config_snapshot=cfg,
+            changelog='Cập nhật yêu cầu bài tập nộp tệp / dự án',
+            created_by=profile,
+        )
+
+    def render_player(self, request, course_item, attempt=None, extra_context=None):
+        profile = get_profile(request.user)
+        version = course_item.effective_version
+        cfg = effective_item_config(course_item)
+        staff_view = bool(course_item.classroom and is_class_staff(request.user, course_item.classroom))
+
+        prompt_body = (version.payload or {}).get('prompt_body', '') if version else ''
+        my_attempts = (
+            list(Attempt.objects.filter(course_item=course_item, profile=profile).order_by('-attempt_number'))
+            if profile else []
+        )
+        grade_entry = GradeEntry.objects.filter(course_item=course_item, profile=profile).first() if profile else None
+
+        all_submissions = []
+        if staff_view:
+            all_submissions = list(
+                Attempt.objects.filter(course_item=course_item)
+                .select_related('profile__user')
+                .order_by('-submitted_at', '-id')
+            )
+
+        ctx = {
+            'title': course_item.display_title,
+            'course_item': course_item,
+            'classroom': course_item.classroom,
+            'version': version,
+            'prompt_html': render_lms_shortcodes(prompt_body, request.user, course_item.classroom),
+            'instructions_html': render_lms_shortcodes(course_item.instructions, request.user, course_item.classroom),
+            'item_config': cfg,
+            'my_attempts': my_attempts,
+            'latest_attempt': my_attempts[0] if my_attempts else None,
+            'grade_entry': grade_entry,
+            'all_submissions': all_submissions,
+            'is_staff_view': staff_view,
+            'handler': self,
+            'enable_postmessage': False,
+            'enable_reading_heartbeat': False,
+        }
+        if extra_context:
+            ctx.update(extra_context)
+        return render(request, 'lms/players/assignment.html', ctx)

@@ -1,0 +1,83 @@
+{% extends "lms/base_lms.html" %}
+
+{% block lms_body %}
+<div id="lms-shell-root" class="lms-card" style="padding:14px;">
+    <div class="lms-card-header" style="flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            {% if classroom %}
+                <a href="{{ url('lms:classroom_detail', classroom.code) }}" class="lms-btn lms-btn-sm">
+                    <i class="fa fa-arrow-left"></i> {{ classroom.name }}
+                </a>
+            {% endif %}
+            <span class="lms-badge" style="color:{{ handler.color }}; border-color:{{ handler.color }};">
+                <i class="fa {{ handler.icon }}"></i> {{ handler.label }}
+            </span>
+            <h3 style="margin:0;">{{ course_item.display_title }}</h3>
+        </div>
+
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            {% if attempt %}
+                <span class="lms-badge">Lần #{{ attempt.attempt_number }}</span>
+                {% if attempt.expires_at and attempt.status == 'in_progress' %}
+                    <span class="lms-badge lms-badge-warning">
+                        <i class="fa fa-clock-o"></i> <span id="lms-timer-display">--:--</span>
+                    </span>
+                {% endif %}
+            {% endif %}
+            <span id="lms-shell-status" class="lms-badge">
+                {% if attempt %}{{ attempt.get_status_display() }}{% else %}Sẵn sàng{% endif %}
+            </span>
+            {% if handler.supports_anti_cheat or item_config.require_fullscreen %}
+                <button type="button" id="lms-fullscreen-btn" class="lms-btn lms-btn-sm">
+                    <i class="fa fa-arrows-alt"></i> Toàn màn hình
+                </button>
+            {% endif %}
+        </div>
+    </div>
+
+    <div id="lms-anticheat-banner" class="alert alert-danger" style="display:none; margin-bottom:12px;"></div>
+
+    {% if instructions_html %}
+        <div style="padding:10px 12px; background:var(--lms-surface); border:1px solid var(--lms-border); border-radius:6px; margin-bottom:12px;">
+            {{ instructions_html }}
+        </div>
+    {% endif %}
+
+    {% block shell_content %}{% endblock %}
+</div>
+
+<input type="hidden" id="lms-shell-csrf" value="{{ csrf_token }}">
+{% endblock %}
+
+{% block lms_js %}
+<script src="{{ static('lms/js/lms_shell.js') }}"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    {% set rem_secs = none %}
+    {% if attempt and attempt.expires_at and attempt.status == 'in_progress' %}
+        {% set rem_secs = (attempt.expires_at - attempt.started_at).total_seconds()|int %}
+    {% endif %}
+    window.initLmsShell({
+        csrfToken: document.getElementById('lms-shell-csrf').value,
+        courseItemId: {{ course_item.id }},
+        attemptId: {{ attempt.id if attempt else 'null' }},
+        attemptToken: "{{ attempt.attempt_token if attempt else '' }}",
+        maxScore: {{ course_item.max_score }},
+        savedState: {{ (attempt.answers.get('saved_state')|tojson) if (attempt and attempt.answers) else 'null' }},
+        isLocked: {{ 'true' if (attempt and attempt.status in ('locked', 'expired', 'graded')) else 'false' }},
+        isStaffView: {{ 'true' if is_staff_view else 'false' }},
+        remainingSeconds: {% if attempt and attempt.expires_at and attempt.status == 'in_progress' %}Math.max(0, Math.floor((new Date("{{ attempt.expires_at.isoformat() }}").getTime() - Date.now()) / 1000)){% else %}null{% endif %},
+        antiCheatEnabled: {{ 'true' if (handler.supports_anti_cheat and (item_config.require_fullscreen or (item_config.max_tab_switches or 0) > 0)) else 'false' }},
+        requireFullscreen: {{ 'true' if item_config.require_fullscreen else 'false' }},
+        antiCheatUrl: "{{ url('lms:api_anti_cheat') }}",
+        enablePostMessage: {{ 'true' if enable_postmessage else 'false' }},
+        submitUrl: "{% if attempt %}{{ url('lms:api_attempt_submit', attempt.id) }}{% endif %}",
+        progressUrl: "{% if attempt %}{{ url('lms:api_attempt_progress', attempt.id) }}{% endif %}",
+        enableReadingHeartbeat: {{ 'true' if enable_reading_heartbeat else 'false' }},
+        readingPingUrl: "{{ url('lms:api_reading_ping') }}",
+        initialTotalPages: {{ version.page_count if (version and version.page_count) else 1 }}
+    });
+});
+</script>
+{% block shell_extra_js %}{% endblock %}
+{% endblock %}
