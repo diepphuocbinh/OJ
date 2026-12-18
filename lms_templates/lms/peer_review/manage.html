@@ -1,0 +1,92 @@
+{% extends "lms/base_lms.html" %}
+
+{% block lms_body %}
+<div class="lms-card">
+    <div class="lms-card-header">
+        <div>
+            <h3><i class="fa fa-users"></i> Đánh giá chéo (Peer Assessment): {{ course_item.display_title }}</h3>
+            <div class="lms-muted">Lớp: {{ classroom.name }}</div>
+        </div>
+        <div style="display:flex; gap:8px;">
+            <form method="post" onsubmit="return confirm('Phân công ngẫu nhiên ẩn danh giữa các học sinh đã nộp bài?');">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="run_assign">
+                <button type="submit" class="lms-btn lms-btn-success"><i class="fa fa-random"></i> Phân công chấm chéo ẩn danh</button>
+            </form>
+            <a href="{{ url('lms:course_item_play', course_item.id) }}" class="lms-btn">Quay lại bài tập</a>
+        </div>
+    </div>
+
+    <form method="post" class="lms-form">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_config">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px;">
+            <p style="padding-top:24px;"><label><input type="checkbox" name="is_enabled" {% if cfg.is_enabled %}checked{% endif %}> Bật đánh giá chéo</label></p>
+            <p style="padding-top:24px;"><label><input type="checkbox" name="anonymous" {% if cfg.anonymous %}checked{% endif %}> Ẩn danh tác giả bài nộp</label></p>
+            <p>
+                <label>Bảng tiêu chí (Rubric):</label>
+                <select name="rubric_id">
+                    <option value="">-- Chấm điểm trực tiếp (không Rubric) --</option>
+                    {% for rb in rubrics %}<option value="{{ rb.id }}" {% if cfg.rubric_id == rb.id %}selected{% endif %}>{{ rb.title }}</option>{% endfor %}
+                </select>
+            </p>
+            <p><label>Số bài chấm / học sinh:</label><input type="number" name="reviews_per_student" value="{{ cfg.reviews_per_student }}" min="1" max="10"></p>
+            <p><label>% điểm bạn chấm:</label><input type="number" step="1" name="peer_weight_pct" value="{{ cfg.peer_weight_pct }}"></p>
+            <p><label>% điểm giáo viên:</label><input type="number" step="1" name="teacher_weight_pct" value="{{ cfg.teacher_weight_pct }}"></p>
+            <p><label>Ngưỡng cảnh báo lệch điểm (%):</label><input type="number" step="1" name="outlier_threshold_pct" value="{{ cfg.outlier_threshold_pct }}"></p>
+        </div>
+        <button type="submit" class="lms-btn lms-btn-primary">Lưu cấu hình</button>
+    </form>
+</div>
+
+{% if outlier_entries %}
+<div class="lms-card" style="border-color:var(--lms-danger);">
+    <h4 style="margin-top:0; color:var(--lms-danger);"><i class="fa fa-exclamation-triangle"></i> Cảnh báo lệch điểm chấm chéo (Outliers)</h4>
+    {% for oe in outlier_entries %}
+        <div class="lms-item-row">
+            <span><strong>{{ oe.profile.user.username }}</strong> — Chênh lệch giữa các bạn chấm: <strong>{{ oe.detail.peer_spread_pct }}%</strong> (Điểm TB bạn chấm: {{ oe.detail.peer_avg_score }})</span>
+            <a href="{{ url('lms:classroom_gradebook', classroom.code) }}" class="lms-btn lms-btn-sm lms-btn-warning">Xem sổ điểm</a>
+        </div>
+    {% endfor %}
+</div>
+{% endif %}
+
+<div class="lms-card">
+    <h4 style="margin-top:0;">Danh sách phân công chấm chéo ({{ assignments|length }})</h4>
+    {% if assignments %}
+        <table class="lms-table">
+            <thead><tr><th>Nhãn ẩn danh</th><th>Tác giả</th><th>Người chấm</th><th>Trạng thái</th><th>Điểm chấm</th><th>Phân công lại</th></tr></thead>
+            <tbody>
+                {% for asg in assignments %}
+                    <tr>
+                        <td><code>{{ asg.anonymous_label }}</code></td>
+                        <td>{{ asg.submission_attempt.profile.user.username }}</td>
+                        <td><strong>{{ asg.reviewer.user.username }}</strong></td>
+                        <td><span class="lms-badge {% if asg.status == 'completed' %}lms-badge-success{% else %}lms-badge-warning{% endif %}">{{ asg.get_status_display() }}</span></td>
+                        <td>{% if asg.total_score is not none %}{{ asg.total_score }} / {{ asg.max_score }}{% else %}-{% endif %}</td>
+                        <td>
+                            {% if asg.status != 'completed' %}
+                                <form method="post" style="display:flex; gap:4px;">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="reassign">
+                                    <input type="hidden" name="assignment_id" value="{{ asg.id }}">
+                                    <select name="new_reviewer_id" style="padding:3px;">
+                                        {% for enr in active_students %}
+                                            <option value="{{ enr.profile_id }}">{{ enr.profile.user.username }}</option>
+                                        {% endfor %}
+                                    </select>
+                                    <button type="submit" class="lms-btn lms-btn-sm">Đổi</button>
+                                </form>
+                            {% else %}
+                                <a href="{{ url('lms:peer_review_evaluate', asg.id) }}" class="lms-btn lms-btn-sm">Xem chi tiết</a>
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <p class="lms-muted">Chưa phân công chấm chéo. Bật đánh giá chéo ở trên rồi nhấn <strong>Phân công chấm chéo ẩn danh</strong>.</p>
+    {% endif %}
+</div>
+{% endblock %}

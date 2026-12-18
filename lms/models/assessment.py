@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from lms.models.course import Classroom, CourseItem
 from lms.models.library import ResourceVersion
+from lms.models.organization import SHARE_SCOPE_CHOICES, Department, Subject
 
 
 def generate_attempt_token():
@@ -234,3 +235,149 @@ class GradeEntry(models.Model):
 
     def __str__(self):
         return f'{self.profile} :: {self.course_item.display_title} = {self.final_score}'
+
+
+class Rubric(models.Model):
+    """Reusable scoring rubric with ordered criteria & optional performance levels."""
+
+    title = models.CharField(max_length=255, verbose_name='Tên Rubric')
+    description = models.TextField(blank=True, verbose_name='Mô tả')
+    owner = models.ForeignKey(
+        'judge.Profile',
+        on_delete=models.PROTECT,
+        related_name='lms_rubrics',
+    )
+    subject = models.ForeignKey(
+        Subject,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='rubrics',
+    )
+    share_scope = models.CharField(max_length=24, choices=SHARE_SCOPE_CHOICES, default='private')
+    shared_departments = models.ManyToManyField(Department, blank=True, related_name='shared_rubrics')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at', '-id']
+        verbose_name = 'Bảng tiêu chí (Rubric)'
+        verbose_name_plural = 'Bảng tiêu chí (Rubric)'
+
+    def total_max_points(self):
+        return sum((c.max_points for c in self.criteria.all()), Decimal('0.00'))
+
+    def __str__(self):
+        return self.title
+
+
+class RubricCriterion(models.Model):
+    """Single grading criterion inside a Rubric."""
+
+    rubric = models.ForeignKey(Rubric, on_delete=models.CASCADE, related_name='criteria')
+    title = models.CharField(max_length=255, verbose_name='Tiêu chí đánh giá')
+    description = models.TextField(blank=True, verbose_name='Mô tả mức độ đạt được')
+    max_points = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal('2.00'))
+    levels = models.JSONField(default=list, blank=True)
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['order', 'id']
+        verbose_name = 'Tiêu chí Rubric'
+        verbose_name_plural = 'Tiêu chí Rubric'
+
+    def __str__(self):
+        return f'{self.rubric.title} :: {self.title} ({self.max_points}đ)'
+
+
+class PeerReviewConfig(models.Model):
+    """Peer assessment configuration attached 1-to-1 to a CourseItem."""
+
+    course_item = models.OneToOneField(
+        CourseItem,
+        on_delete=models.CASCADE,
+        related_name='peer_review_config',
+    )
+    rubric = models.ForeignKey(
+        Rubric,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='peer_configs',
+    )
+    is_enabled = models.BooleanField(default=False)
+    reviews_per_student = models.PositiveSmallIntegerField(default=2)
+    peer_weight_pct = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('30.00'))
+    teacher_weight_pct = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('70.00'))
+    outlier_threshold_pct = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('25.00'))
+    anonymous = models.BooleanField(default=True)
+    peer_review_due_at = models.DateTimeField(null=True, blank=True)
+    is_assigned = models.BooleanField(default=False)
+    assigned_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = 'Cấu hình đánh giá chéo'
+        verbose_name_plural = 'Cấu hình đánh giá chéo'
+
+    def __str__(self):
+        return f'PeerReview :: {self.course_item.display_title}'
+
+
+class PeerReviewAssignment(models.Model):
+    """Anonymous peer-review task assigning one student to evaluate another's Attempt."""
+
+    STATUS_CHOICES = [
+        ('assigned', 'Chờ chấm'),
+        ('completed', 'Đã hoàn thành'),
+        ('reassigned', 'Đã chuyển người chấm'),
+    ]
+
+    course_item = models.ForeignKey(
+        CourseItem,
+        on_delete=models.CASCADE,
+        related_name='peer_assignments',
+    )
+    submission_attempt = models.ForeignKey(
+        Attempt,
+        on_delete=models.CASCADE,
+        related_name='peer_reviews_received',
+    )
+    reviewer = models.ForeignKey(
+        'judge.Profile',
+        on_delete=models.CASCADE,
+        related_name='lms_peer_reviews_assigned',
+    )
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default='assigned', db_index=True)
+    anonymous_label = models.CharField(max_length=32, blank=True)
+    overall_comment = models.TextField(blank=True)
+    total_score = models.DecimalField(max_digits=7, decimal_places=2, null=True, blank=True)
+    max_score = models.DecimalField(max_digits=7, decimal_places=2, default=Decimal('10.00'))
+    assigned_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        unique_together = [('submission_attempt', 'reviewer')]
+        ordering = ['status', '-assigned_at']
+        verbose_name = 'Phân công đánh giá chéo'
+        verbose_name_plural = 'Phân công đánh giá chéo'
+
+    def __str__(self):
+        return f'{self.reviewer} reviews {self.anonymous_label or self.submission_attempt_id} ({self.status})'
+
+
+class PeerReviewScore(models.Model):
+    """Per-criterion score given by a peer reviewer."""
+
+    assignment = models.ForeignKey(
+        PeerReviewAssignment,
+        on_delete=models.CASCADE,
+        related_name='criterion_scores',
+    )
+    criterion = models.ForeignKey(RubricCriterion, on_delete=models.PROTECT)
+    score = models.DecimalField(max_digits=6, decimal_places=2)
+    comment = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        unique_together = [('assignment', 'criterion')]
+        verbose_name = 'Điểm tiêu chí đánh giá chéo'
+        verbose_name_plural = 'Điểm tiêu chí đánh giá chéo'

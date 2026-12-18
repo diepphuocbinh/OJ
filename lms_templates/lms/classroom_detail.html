@@ -17,6 +17,9 @@
                 <a href="{{ url('lms:course_builder', classroom.course_id) }}" class="lms-btn lms-btn-primary">
                     <i class="fa fa-cogs"></i> Soạn nội dung (Builder)
                 </a>
+                <a href="{{ url('lms:classroom_gradebook', classroom.code) }}" class="lms-btn lms-btn-success">
+                    <i class="fa fa-table"></i> Sổ điểm tổng hợp
+                </a>
                 <a href="{{ url('lms:classroom_roster', classroom.code) }}" class="lms-btn">
                     <i class="fa fa-users"></i> Thành viên &amp; Nhóm
                 </a>

@@ -69,7 +69,12 @@
             </table>
         {% endif %}
     {% else %}
-        <h4>Danh sách bài nộp của học sinh ({{ all_submissions|length }})</h4>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <h4 style="margin:0;">Danh sách bài nộp của học sinh ({{ all_submissions|length }})</h4>
+            <a href="{{ url('lms:peer_review_manage', course_item.id) }}" class="lms-btn lms-btn-primary lms-btn-sm">
+                <i class="fa fa-users"></i> Cấu hình Đánh giá chéo (Peer Review)
+            </a>
+        </div>
         {% if all_submissions %}
             <table class="lms-table">
                 <thead><tr><th>Học sinh</th><th>Lần nộp</th><th>Nội dung / Tệp</th><th>Chấm điểm</th></tr></thead>

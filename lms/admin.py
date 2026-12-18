@@ -14,6 +14,9 @@ from lms.models import (
     EssayAttachment,
     GradeEntry,
     Module,
+    PeerReviewAssignment,
+    PeerReviewConfig,
+    PeerReviewScore,
     Prerequisite,
     PrerequisiteOverride,
     Question,
@@ -24,6 +27,8 @@ from lms.models import (
     Resource,
     ResourceTag,
     ResourceVersion,
+    Rubric,
+    RubricCriterion,
     Subject,
     Topic,
 )
@@ -205,3 +210,35 @@ class QuizSubmissionAdmin(admin.ModelAdmin):
 class EssayAttachmentAdmin(admin.ModelAdmin):
     list_display = ('id', 'quiz_submission', 'question_id_snapshot', 'original_filename', 'uploaded_at')
     raw_id_fields = ('quiz_submission',)
+
+
+class RubricCriterionInline(admin.TabularInline):
+    model = RubricCriterion
+    extra = 1
+
+
+@admin.register(Rubric)
+class RubricAdmin(admin.ModelAdmin):
+    list_display = ('id', 'title', 'owner', 'subject', 'share_scope')
+    search_fields = ('title',)
+    raw_id_fields = ('owner',)
+    inlines = [RubricCriterionInline]
+
+
+@admin.register(PeerReviewConfig)
+class PeerReviewConfigAdmin(admin.ModelAdmin):
+    list_display = ('course_item', 'rubric', 'is_enabled', 'reviews_per_student', 'peer_weight_pct', 'teacher_weight_pct', 'is_assigned')
+    raw_id_fields = ('course_item', 'rubric')
+
+
+@admin.register(PeerReviewAssignment)
+class PeerReviewAssignmentAdmin(admin.ModelAdmin):
+    list_display = ('id', 'course_item', 'reviewer', 'anonymous_label', 'status', 'total_score', 'max_score')
+    list_filter = ('status',)
+    raw_id_fields = ('course_item', 'submission_attempt', 'reviewer')
+
+
+@admin.register(PeerReviewScore)
+class PeerReviewScoreAdmin(admin.ModelAdmin):
+    list_display = ('assignment', 'criterion', 'score')
+    raw_id_fields = ('assignment', 'criterion')

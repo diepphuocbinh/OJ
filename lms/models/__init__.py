@@ -1,4 +1,14 @@
-from lms.models.assessment import AntiCheatLog, Attempt, GradeEntry, ReadingLog
+from lms.models.assessment import (
+    AntiCheatLog,
+    Attempt,
+    GradeEntry,
+    PeerReviewAssignment,
+    PeerReviewConfig,
+    PeerReviewScore,
+    ReadingLog,
+    Rubric,
+    RubricCriterion,
+)
 from lms.models.course import (
     ClassAnnouncement,
     ClassEnrollment,
@@ -54,6 +64,11 @@ __all__ = [
     'AntiCheatLog',
     'ReadingLog',
     'GradeEntry',
+    'Rubric',
+    'RubricCriterion',
+    'PeerReviewConfig',
+    'PeerReviewAssignment',
+    'PeerReviewScore',
     'Question',
     'Quiz',
     'QuizQuestion',

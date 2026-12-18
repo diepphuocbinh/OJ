@@ -403,7 +403,9 @@ def assignment_grade_view(request, attempt_id):
     attempt.result_detail = detail
     attempt.save(update_fields=['score', 'max_score', 'status', 'result_detail', 'updated_at'])
 
-    sync_attempts_to_grade_entry(attempt.course_item, attempt.profile)
+    from lms.services.peer_review import recompute_peer_grade
+    if not recompute_peer_grade(attempt):
+        sync_attempts_to_grade_entry(attempt.course_item, attempt.profile)
     messages.success(request, f'Đã chấm {score}/{attempt.max_score} cho {attempt.profile.user.username}.')
     return redirect('lms:course_item_play', item_id=attempt.course_item_id)
 
@@ -500,17 +502,28 @@ def doc_retry_convert(request, item_id):
 @login_required
 @require_GET
 def secure_assignment_file(request, attempt_id):
-    """Download student assignment attachment (only owning student or classroom staff)."""
+    """Download student assignment attachment (owning student, classroom staff, or assigned peer reviewer)."""
+    from lms.models import PeerReviewAssignment
     attempt = get_object_or_404(Attempt.objects.select_related('course_item__module__course'), pk=attempt_id)
     profile = get_profile(request.user)
     classroom = attempt.course_item.classroom
     is_owner = bool(profile and attempt.profile_id == profile.id)
     is_staff = bool(classroom and is_class_staff(request.user, classroom))
-    if not (is_owner or is_staff):
+    is_peer_reviewer = bool(
+        profile
+        and PeerReviewAssignment.objects.filter(
+            submission_attempt=attempt, reviewer=profile,
+        ).exists()
+    )
+    if not (is_owner or is_staff or is_peer_reviewer):
         raise PermissionDenied('Không có quyền tải tệp nộp bài này.')
 
     rel_path = (attempt.answers or {}).get('file_path')
     orig_name = (attempt.answers or {}).get('original_filename') or 'submission'
+    if is_peer_reviewer and not (is_owner or is_staff):
+        # Hide original student filename if anonymous peer review
+        ext = os.path.splitext(orig_name)[1]
+        orig_name = f'peer_submission_{attempt.id}{ext}'
     if not rel_path:
         raise Http404('Bài nộp không có tệp đính kèm.')
     abs_path = safe_resolve_private_path(rel_path)

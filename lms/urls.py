@@ -1,6 +1,6 @@
 from django.urls import path
 
-from lms.views import api, classroom, course_builder, dashboard, library, organization, player, quiz
+from lms.views import api, classroom, course_builder, dashboard, gradebook, library, organization, peer_review, player, quiz
 
 app_name = 'lms'
 
@@ -84,4 +84,15 @@ urlpatterns = [
     path('quiz/<int:attempt_id>/submit/', quiz.quiz_submit_view, name='quiz_submit'),
     path('quiz/item/<int:item_id>/grade/', quiz.quiz_manual_grade, name='quiz_manual_grade'),
     path('secure/quiz/attachment/<int:attachment_id>/', quiz.secure_essay_attachment, name='secure_essay_attachment'),
+
+    # Phase 4: Rubric, Anonymous Peer Review & Unified Gradebook
+    path('rubrics/', peer_review.rubric_list, name='rubric_list'),
+    path('rubrics/create/', peer_review.rubric_create, name='rubric_create'),
+    path('rubrics/<int:rubric_id>/', peer_review.rubric_detail, name='rubric_detail'),
+    path('peer-review/item/<int:item_id>/manage/', peer_review.peer_review_manage, name='peer_review_manage'),
+    path('peer-review/inbox/', peer_review.peer_review_inbox, name='peer_review_inbox'),
+    path('peer-review/evaluate/<int:assignment_id>/', peer_review.peer_review_evaluate, name='peer_review_evaluate'),
+    path('classes/<slug:code>/gradebook/', gradebook.classroom_gradebook, name='classroom_gradebook'),
+    path('classes/<slug:code>/gradebook/override/', gradebook.gradebook_override, name='gradebook_override'),
+    path('classes/<slug:code>/gradebook/export.xlsx', gradebook.gradebook_export_xlsx, name='gradebook_export_xlsx'),
 ]
