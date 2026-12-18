@@ -1,0 +1,166 @@
+from django.contrib import admin
+
+from lms.models import (
+    AntiCheatLog,
+    Attempt,
+    ClassAnnouncement,
+    ClassEnrollment,
+    ClassGroup,
+    Classroom,
+    Course,
+    CourseItem,
+    Department,
+    DepartmentMembership,
+    GradeEntry,
+    Module,
+    Prerequisite,
+    PrerequisiteOverride,
+    ReadingLog,
+    Resource,
+    ResourceTag,
+    ResourceVersion,
+    Subject,
+    Topic,
+)
+
+
+@admin.register(Subject)
+class SubjectAdmin(admin.ModelAdmin):
+    list_display = ('code', 'name', 'order', 'is_active')
+    list_editable = ('order', 'is_active')
+    search_fields = ('code', 'name')
+
+
+@admin.register(Topic)
+class TopicAdmin(admin.ModelAdmin):
+    list_display = ('code', 'name', 'subject', 'grade_level', 'parent', 'order')
+    list_filter = ('subject', 'grade_level')
+    search_fields = ('code', 'name')
+
+
+class DepartmentMembershipInline(admin.TabularInline):
+    model = DepartmentMembership
+    extra = 1
+    raw_id_fields = ('profile',)
+
+
+@admin.register(Department)
+class DepartmentAdmin(admin.ModelAdmin):
+    list_display = ('name', 'slug', 'organization', 'is_active')
+    list_filter = ('is_active', 'organization')
+    search_fields = ('name', 'slug')
+    filter_horizontal = ('subjects',)
+    inlines = [DepartmentMembershipInline]
+
+
+@admin.register(ResourceTag)
+class ResourceTagAdmin(admin.ModelAdmin):
+    list_display = ('name', 'slug', 'category')
+    list_filter = ('category',)
+    search_fields = ('name',)
+
+
+class ResourceVersionInline(admin.TabularInline):
+    model = ResourceVersion
+    extra = 0
+    readonly_fields = ('version_number', 'created_at', 'conversion_status')
+
+
+@admin.register(Resource)
+class ResourceAdmin(admin.ModelAdmin):
+    list_display = ('id', 'title', 'handler_code', 'owner', 'subject', 'grade_level', 'share_scope', 'is_archived')
+    list_filter = ('handler_code', 'share_scope', 'is_archived', 'subject', 'grade_level')
+    search_fields = ('title', 'description')
+    raw_id_fields = ('owner', 'current_version', 'forked_from', 'organization')
+    filter_horizontal = ('shared_departments', 'tags')
+    inlines = [ResourceVersionInline]
+
+
+@admin.register(Course)
+class CourseAdmin(admin.ModelAdmin):
+    list_display = ('id', 'title', 'owner', 'subject', 'grade_level', 'is_blueprint', 'share_scope', 'is_archived')
+    list_filter = ('is_blueprint', 'is_archived', 'subject', 'grade_level')
+    search_fields = ('title', 'slug')
+    raw_id_fields = ('owner', 'source_blueprint')
+
+
+class ClassEnrollmentInline(admin.TabularInline):
+    model = ClassEnrollment
+    extra = 0
+    raw_id_fields = ('profile',)
+
+
+@admin.register(Classroom)
+class ClassroomAdmin(admin.ModelAdmin):
+    list_display = ('name', 'code', 'academic_year', 'semester', 'department', 'organization', 'join_code', 'is_archived')
+    list_filter = ('is_archived', 'academic_year', 'department', 'organization')
+    search_fields = ('name', 'code', 'join_code')
+    raw_id_fields = ('course', 'created_by', 'organization')
+    inlines = [ClassEnrollmentInline]
+
+
+@admin.register(ClassGroup)
+class ClassGroupAdmin(admin.ModelAdmin):
+    list_display = ('name', 'classroom', 'created_at')
+    list_filter = ('classroom',)
+    raw_id_fields = ('classroom', 'members')
+
+
+@admin.register(Module)
+class ModuleAdmin(admin.ModelAdmin):
+    list_display = ('title', 'course', 'order', 'is_visible')
+    list_filter = ('is_visible',)
+    raw_id_fields = ('course',)
+
+
+@admin.register(CourseItem)
+class CourseItemAdmin(admin.ModelAdmin):
+    list_display = ('id', 'display_title', 'module', 'resource', 'target_scope', 'due_at', 'max_score', 'weight', 'is_visible')
+    list_filter = ('is_visible', 'grade_category', 'scoring_mode', 'target_scope')
+    raw_id_fields = ('module', 'resource', 'pinned_version')
+
+
+@admin.register(Prerequisite)
+class PrerequisiteAdmin(admin.ModelAdmin):
+    list_display = ('course_item', 'required_item', 'rule_type', 'threshold')
+    raw_id_fields = ('course_item', 'required_item')
+
+
+@admin.register(PrerequisiteOverride)
+class PrerequisiteOverrideAdmin(admin.ModelAdmin):
+    list_display = ('course_item', 'profile', 'unlocked_by', 'created_at')
+    raw_id_fields = ('course_item', 'profile', 'unlocked_by')
+
+
+@admin.register(ClassAnnouncement)
+class ClassAnnouncementAdmin(admin.ModelAdmin):
+    list_display = ('title', 'classroom', 'author', 'is_pinned', 'created_at')
+    list_filter = ('is_pinned', 'classroom')
+    raw_id_fields = ('classroom', 'author')
+
+
+@admin.register(Attempt)
+class AttemptAdmin(admin.ModelAdmin):
+    list_display = ('id', 'course_item', 'profile', 'attempt_number', 'status', 'score', 'max_score', 'cheat_flag', 'started_at')
+    list_filter = ('status', 'cheat_flag', 'is_late')
+    raw_id_fields = ('course_item', 'profile', 'resource_version')
+
+
+@admin.register(AntiCheatLog)
+class AntiCheatLogAdmin(admin.ModelAdmin):
+    list_display = ('profile', 'course_item', 'event_type', 'created_at')
+    list_filter = ('event_type',)
+    raw_id_fields = ('attempt', 'profile', 'course_item')
+
+
+@admin.register(ReadingLog)
+class ReadingLogAdmin(admin.ModelAdmin):
+    list_display = ('profile', 'course_item', 'active_seconds', 'max_page_reached', 'total_pages', 'completion_pct')
+    raw_id_fields = ('course_item', 'profile', 'resource_version')
+
+
+@admin.register(GradeEntry)
+class GradeEntryAdmin(admin.ModelAdmin):
+    list_display = ('classroom', 'course_item', 'profile', 'source_type', 'normalized_score', 'override_score', 'final_score', 'status', 'is_excused')
+    list_filter = ('status', 'source_type', 'is_excused', 'classroom')
+    raw_id_fields = ('classroom', 'course_item', 'profile')

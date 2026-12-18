@@ -1,0 +1,134 @@
+{% extends "lms/base_lms.html" %}
+
+{% block lms_body %}
+<div class="lms-card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+    <div>
+        <h3 style="margin:0;">Xin chào, {{ request.user.first_name or request.user.username }}!</h3>
+        <div class="lms-muted">Hệ thống quản lý học tập CSOJ LMS tích hợp trực tiếp chấm bài lập trình VNOI.</div>
+    </div>
+    <form action="{{ url('lms:classroom_join') }}" method="post" style="display:flex; gap:8px; align-items:center;">
+        {% csrf_token %}
+        <input type="text" name="join_code" placeholder="Nhập mã tham gia lớp..." required
+               style="padding:6px 10px; border:1px solid var(--lms-border); border-radius:6px; text-transform:uppercase;">
+        <button type="submit" class="lms-btn lms-btn-primary"><i class="fa fa-sign-in"></i> Tham gia lớp</button>
+    </form>
+</div>
+
+{% if is_teacher %}
+<div class="lms-card">
+    <div class="lms-card-header">
+        <h3><i class="fa fa-chalkboard-teacher fa-user-circle"></i> Không gian Giáo viên</h3>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <a href="{{ url('lms:classroom_create') }}" class="lms-btn lms-btn-primary"><i class="fa fa-plus"></i> Tạo lớp học</a>
+            <a href="{{ url('lms:library_create') }}" class="lms-btn lms-btn-success"><i class="fa fa-plus-circle"></i> Tạo học liệu</a>
+            <a href="{{ url('lms:blueprint_create') }}" class="lms-btn"><i class="fa fa-clone"></i> Tạo khóa mẫu</a>
+        </div>
+    </div>
+
+    <div style="display:flex; gap:14px; flex-wrap:wrap; margin-bottom:14px;">
+        <span class="lms-badge lms-badge-primary">Lớp đang dạy: {{ teaching_classrooms|length }}</span>
+        <span class="lms-badge lms-badge-success">Học liệu khả dụng: {{ library_count }}</span>
+        <span class="lms-badge">Khóa học mẫu: {{ blueprint_count }}</span>
+        {% if recent_alerts %}
+            <span class="lms-badge lms-badge-danger">Cảnh báo giám sát gần đây: {{ recent_alerts|length }}</span>
+        {% endif %}
+    </div>
+
+    {% if teaching_classrooms %}
+        <div class="lms-grid">
+            {% for cls in teaching_classrooms %}
+                <div class="lms-card" style="margin:0;">
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                        <h4 style="margin:0;"><a href="{{ url('lms:classroom_detail', cls.code) }}">{{ cls.name }}</a></h4>
+                        {% if cls.academic_year %}<span class="lms-badge">{{ cls.academic_year }}</span>{% endif %}
+                    </div>
+                    <div class="lms-muted" style="margin:6px 0;">
+                        {% if cls.course.subject %}{{ cls.course.subject.name }} · {% endif %}
+                        {{ cls.student_count }} học sinh · Mã lớp: <code>{{ cls.join_code }}</code>
+                    </div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px;">
+                        <a href="{{ url('lms:classroom_detail', cls.code) }}" class="lms-btn lms-btn-sm">Vào lớp</a>
+                        <a href="{{ url('lms:course_builder', cls.course_id) }}" class="lms-btn lms-btn-sm lms-btn-primary">Soạn bài</a>
+                        <a href="{{ url('lms:classroom_roster', cls.code) }}" class="lms-btn lms-btn-sm">Thành viên</a>
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p class="lms-muted">Bạn chưa tạo lớp học nào. Nhấn <strong>Tạo lớp học</strong> để bắt đầu.</p>
+    {% endif %}
+
+    {% if recent_alerts %}
+        <div style="margin-top:16px;">
+            <h4><i class="fa fa-shield"></i> Cảnh báo chống gian lận gần đây</h4>
+            <table class="lms-table">
+                <thead><tr><th>Thời gian</th><th>Học sinh</th><th>Bài học</th><th>Sự kiện</th></tr></thead>
+                <tbody>
+                    {% for log in recent_alerts %}
+                        <tr>
+                            <td>{{ log.created_at.strftime('%d/%m %H:%M') }}</td>
+                            <td>{{ log.profile.user.username }}</td>
+                            <td>{{ log.course_item.display_title }}</td>
+                            <td><span class="lms-badge lms-badge-danger">{{ log.get_event_type_display() }}</span></td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+</div>
+{% endif %}
+
+<div class="lms-grid-2">
+    <div class="lms-card">
+        <div class="lms-card-header">
+            <h3><i class="fa fa-book"></i> Lớp học của tôi (Học sinh)</h3>
+        </div>
+        {% if student_classrooms %}
+            {% for cls in student_classrooms %}
+                <div class="lms-item-row">
+                    <div>
+                        <a href="{{ url('lms:classroom_detail', cls.code) }}"><strong>{{ cls.name }}</strong></a>
+                        <div class="lms-muted">
+                            {% if cls.course.subject %}{{ cls.course.subject.name }}{% endif %}
+                            {% if cls.academic_year %} · {{ cls.academic_year }}{% endif %}
+                        </div>
+                    </div>
+                    <a href="{{ url('lms:classroom_detail', cls.code) }}" class="lms-btn lms-btn-sm lms-btn-primary">Học ngay</a>
+                </div>
+            {% endfor %}
+        {% else %}
+            <p class="lms-muted">Bạn chưa tham gia lớp học nào. Hãy nhập mã tham gia lớp ở góc trên bên phải.</p>
+        {% endif %}
+    </div>
+
+    <div class="lms-card">
+        <div class="lms-card-header">
+            <h3><i class="fa fa-clock-o"></i> Việc cần làm &amp; Sắp đến hạn</h3>
+        </div>
+        {% if upcoming_items %}
+            {% for entry in upcoming_items %}
+                <div class="lms-item-row">
+                    <div>
+                        <a href="{{ url('lms:course_item_play', entry.item.id) }}"><strong>{{ entry.item.display_title }}</strong></a>
+                        <div class="lms-muted">
+                            {{ entry.classroom.name }} · Hạn: {{ entry.item.due_at.strftime('%d/%m/%Y %H:%M') }}
+                        </div>
+                    </div>
+                    <div>
+                        {% if entry.grade and entry.grade.status == 'graded' %}
+                            <span class="lms-badge lms-badge-success">{{ entry.grade.final_score }} / {{ entry.item.max_score }}</span>
+                        {% elif entry.is_overdue %}
+                            <span class="lms-badge lms-badge-danger">Quá hạn</span>
+                        {% else %}
+                            <span class="lms-badge lms-badge-warning">Chưa xong</span>
+                        {% endif %}
+                    </div>
+                </div>
+            {% endfor %}
+        {% else %}
+            <p class="lms-muted">Không có bài tập nào sắp đến hạn.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

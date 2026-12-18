@@ -1,0 +1,223 @@
+from django import forms
+
+from judge.models import Organization
+from lms.models import (
+    GRADE_LEVEL_CHOICES,
+    SHARE_SCOPE_CHOICES,
+    ClassAnnouncement,
+    Classroom,
+    Course,
+    CourseItem,
+    Department,
+    Module,
+    Resource,
+    Subject,
+    Topic,
+)
+
+
+class ClassroomCreateForm(forms.Form):
+    name = forms.CharField(max_length=255, label='Tên lớp học')
+    description = forms.CharField(widget=forms.Textarea(attrs={'rows': 3}), required=False, label='Mô tả')
+    subject = forms.ModelChoiceField(queryset=Subject.objects.filter(is_active=True), required=False, label='Môn học')
+    grade_level = forms.ChoiceField(choices=GRADE_LEVEL_CHOICES, initial=0, label='Khối lớp')
+    academic_year = forms.CharField(max_length=20, required=False, initial='2026-2027', label='Năm học')
+    semester = forms.ChoiceField(choices=Classroom.SEMESTER_CHOICES, required=False, label='Học kỳ')
+    department = forms.ModelChoiceField(
+        queryset=Department.objects.filter(is_active=True),
+        required=False,
+        label='Tổ chuyên môn',
+    )
+    organization = forms.ModelChoiceField(
+        queryset=Organization.objects.all(),
+        required=False,
+        label='Tổ chức CSOJ liên kết (tùy chọn)',
+    )
+    blueprint = forms.ModelChoiceField(
+        queryset=Course.objects.none(),
+        required=False,
+        label='Áp dụng từ Khóa học mẫu (Blueprint)',
+        help_text='Sao chép cấu trúc chương/bài học và giữ con trỏ về học liệu gốc.',
+    )
+    require_join_approval = forms.BooleanField(
+        required=False,
+        initial=False,
+        label='Yêu cầu giáo viên duyệt khi học sinh nhập mã lớp',
+    )
+
+    def __init__(self, *args, blueprints_qs=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if blueprints_qs is not None:
+            self.fields['blueprint'].queryset = blueprints_qs
+
+
+class CourseBlueprintForm(forms.ModelForm):
+    class Meta:
+        model = Course
+        fields = ['title', 'description', 'subject', 'grade_level', 'share_scope', 'shared_departments']
+        widgets = {
+            'description': forms.Textarea(attrs={'rows': 3}),
+            'shared_departments': forms.CheckboxSelectMultiple(),
+        }
+
+
+class ModuleForm(forms.ModelForm):
+    class Meta:
+        model = Module
+        fields = ['title', 'description', 'is_visible']
+        widgets = {
+            'description': forms.Textarea(attrs={'rows': 2}),
+        }
+
+
+class ResourceMetaForm(forms.ModelForm):
+    tags_text = forms.CharField(
+        required=False,
+        label='Thẻ (phân cách bằng dấu phẩy)',
+        help_text='Ví dụ: CT2018, Python, HSG',
+    )
+
+    class Meta:
+        model = Resource
+        fields = [
+            'title',
+            'description',
+            'subject',
+            'topic',
+            'grade_level',
+            'share_scope',
+            'shared_departments',
+            'organization',
+        ]
+        widgets = {
+            'description': forms.Textarea(attrs={'rows': 3}),
+            'shared_departments': forms.CheckboxSelectMultiple(),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk:
+            self.fields['tags_text'].initial = ', '.join(self.instance.tags.values_list('name', flat=True))
+
+
+class CourseItemConfigForm(forms.ModelForm):
+    """Dynamic slide-over config form reading handler capability flags."""
+
+    # Capability-driven config fields stored inside CourseItem.config JSON
+    time_limit_minutes = forms.IntegerField(min_value=0, required=False, label='Giới hạn thời gian (phút, 0 = không giới hạn)')
+    max_attempts = forms.IntegerField(min_value=0, required=False, label='Số lần làm tối đa (0 = không giới hạn)')
+    require_fullscreen = forms.BooleanField(required=False, label='Bắt buộc toàn màn hình (Fullscreen)')
+    max_tab_switches = forms.IntegerField(min_value=0, required=False, label='Số lần chuyển tab tối đa trước khi khóa (0 = chỉ ghi log)')
+    min_reading_minutes = forms.IntegerField(min_value=0, required=False, label='Thời gian đọc tối thiểu (phút)')
+    min_pages_pct = forms.IntegerField(min_value=0, max_value=100, required=False, label='Tỷ lệ % trang cần đọc tối thiểu')
+    submission_window_mode = forms.ChoiceField(
+        required=False,
+        choices=[
+            ('any_time', 'Mọi bài nộp (kể cả AC trước)'),
+            ('before_due', 'Chỉ trước hạn nộp'),
+            ('within_window', 'Chỉ trong khung mở - đóng'),
+        ],
+        label='Khung thời gian tính bài nộp VNOJ',
+    )
+    allow_virtual = forms.BooleanField(required=False, label='Chấp nhận thi ảo (Virtual Contest)')
+
+    class Meta:
+        model = CourseItem
+        fields = [
+            'title_override',
+            'instructions',
+            'target_scope',
+            'target_groups',
+            'open_at',
+            'due_at',
+            'max_score',
+            'weight',
+            'grade_category',
+            'scoring_mode',
+            'is_visible',
+        ]
+        widgets = {
+            'instructions': forms.Textarea(attrs={'rows': 3}),
+            'open_at': forms.DateTimeInput(attrs={'type': 'datetime-local'}, format='%Y-%m-%dT%H:%M'),
+            'due_at': forms.DateTimeInput(attrs={'type': 'datetime-local'}, format='%Y-%m-%dT%H:%M'),
+            'target_groups': forms.CheckboxSelectMultiple(),
+        }
+
+    def __init__(self, *args, classroom=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if classroom:
+            self.fields['target_groups'].queryset = classroom.groups.all()
+        else:
+            self.fields['target_groups'].queryset = self.fields['target_groups'].queryset.none()
+
+        cfg = dict((self.instance.resource.config or {}) if self.instance and self.instance.pk else {})
+        if self.instance and self.instance.pk:
+            cfg.update(self.instance.config or {})
+        self.fields['time_limit_minutes'].initial = cfg.get('time_limit_minutes', 0)
+        self.fields['max_attempts'].initial = cfg.get('max_attempts', 0)
+        self.fields['require_fullscreen'].initial = cfg.get('require_fullscreen', False)
+        self.fields['max_tab_switches'].initial = cfg.get('max_tab_switches', 0)
+        self.fields['min_reading_minutes'].initial = cfg.get('min_reading_minutes', 0)
+        self.fields['min_pages_pct'].initial = cfg.get('min_pages_pct', 80)
+        self.fields['submission_window_mode'].initial = cfg.get('submission_window_mode', 'any_time')
+        self.fields['allow_virtual'].initial = cfg.get('allow_virtual', False)
+
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        cfg = dict(obj.config or {})
+        handler = obj.resource.get_handler()
+        if handler and handler.supports_timer:
+            cfg['time_limit_minutes'] = self.cleaned_data.get('time_limit_minutes') or 0
+            cfg['max_attempts'] = self.cleaned_data.get('max_attempts') or 0
+        if handler and handler.supports_anti_cheat:
+            cfg['require_fullscreen'] = bool(self.cleaned_data.get('require_fullscreen'))
+            cfg['max_tab_switches'] = self.cleaned_data.get('max_tab_switches') or 0
+        if handler and handler.supports_reading_track:
+            cfg['min_reading_minutes'] = self.cleaned_data.get('min_reading_minutes') or 0
+            cfg['min_pages_pct'] = self.cleaned_data.get('min_pages_pct') or 0
+        if obj.resource.handler_code == 'vnoj_problem':
+            cfg['submission_window_mode'] = self.cleaned_data.get('submission_window_mode') or 'any_time'
+        if obj.resource.handler_code == 'vnoj_contest':
+            cfg['allow_virtual'] = bool(self.cleaned_data.get('allow_virtual'))
+        obj.config = cfg
+        if commit:
+            obj.save()
+            self.save_m2m()
+        return obj
+
+
+class AnnouncementForm(forms.ModelForm):
+    class Meta:
+        model = ClassAnnouncement
+        fields = ['title', 'content', 'is_pinned']
+        widgets = {
+            'content': forms.Textarea(attrs={'rows': 3}),
+        }
+
+
+class DepartmentForm(forms.ModelForm):
+    class Meta:
+        model = Department
+        fields = ['name', 'organization', 'subjects', 'description', 'is_active']
+        widgets = {
+            'description': forms.Textarea(attrs={'rows': 2}),
+            'subjects': forms.CheckboxSelectMultiple(),
+        }
+
+
+class SubjectForm(forms.ModelForm):
+    class Meta:
+        model = Subject
+        fields = ['code', 'name', 'icon', 'color', 'order', 'description', 'is_active']
+        widgets = {
+            'description': forms.Textarea(attrs={'rows': 2}),
+        }
+
+
+class TopicForm(forms.ModelForm):
+    class Meta:
+        model = Topic
+        fields = ['subject', 'parent', 'grade_level', 'code', 'name', 'order', 'description']
+        widgets = {
+            'description': forms.Textarea(attrs={'rows': 2}),
+        }

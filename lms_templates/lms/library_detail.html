@@ -1,0 +1,93 @@
+{% extends "lms/base_lms.html" %}
+
+{% block lms_body %}
+<div class="lms-card">
+    <div class="lms-card-header">
+        <div>
+            <h3>{{ resource.title }}</h3>
+            <div class="lms-muted">
+                Loại: <strong>{{ handler.label if handler else resource.handler_code }}</strong> ·
+                Tác giả: {{ resource.owner.user.username }} ·
+                Phạm vi: {{ resource.get_share_scope_display() }}
+                {% if resource.is_archived %} · <span class="lms-badge lms-badge-warning">Đã lưu trữ</span>{% endif %}
+            </div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <form action="{{ url('lms:library_fork', resource.id) }}" method="post">
+                {% csrf_token %}
+                <button type="submit" class="lms-btn"><i class="fa fa-code-fork"></i> Nhân bản (Fork)</button>
+            </form>
+            {% if can_edit %}
+                <form action="{{ url('lms:library_archive', resource.id) }}" method="post">
+                    {% csrf_token %}
+                    <button type="submit" class="lms-btn lms-btn-warning">
+                        {% if resource.is_archived %}Khôi phục{% else %}Lưu trữ (Archive){% endif %}
+                    </button>
+                </form>
+                {% if not usage.item_count %}
+                    <form action="{{ url('lms:library_delete', resource.id) }}" method="post"
+                          onsubmit="return confirm('Xóa vĩnh viễn học liệu này?');">
+                        {% csrf_token %}
+                        <button type="submit" class="lms-btn lms-btn-danger">Xóa cứng</button>
+                    </form>
+                {% else %}
+                    <span class="lms-badge lms-badge-warning" title="Đang có lớp tham chiếu nên chặn xóa cứng">
+                        <i class="fa fa-shield"></i> Khóa xóa cứng
+                    </span>
+                {% endif %}
+            {% endif %}
+        </div>
+    </div>
+
+    {% if resource.description %}<p>{{ resource.description }}</p>{% endif %}
+
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <span class="lms-badge lms-badge-primary">
+            Đang dùng ở {{ usage.classroom_count }} lớp, {{ usage.course_count }} khóa ({{ usage.item_count }} mục)
+        </span>
+        {% if resource.subject %}<span class="lms-badge">{{ resource.subject.name }}</span>{% endif %}
+        {% for t in resource.tags.all() %}<span class="lms-badge">#{{ t.name }}</span>{% endfor %}
+    </div>
+</div>
+
+<div class="lms-grid-2">
+    <div class="lms-card">
+        <h4>Lịch sử phiên bản</h4>
+        <table class="lms-table">
+            <thead><tr><th>Phiên bản</th><th>Trạng thái</th><th>Ghi chú</th><th>Thời gian</th></tr></thead>
+            <tbody>
+                {% for v in versions %}
+                    <tr>
+                        <td><strong>v{{ v.version_number }}</strong></td>
+                        <td><span class="lms-badge">{{ v.get_conversion_status_display() }}</span></td>
+                        <td>{{ v.changelog or '-' }}</td>
+                        <td>{{ v.created_at.strftime('%d/%m/%Y %H:%M') }}</td>
+                    </tr>
+                {% else %}
+                    <tr><td colspan="4" class="lms-muted">Chưa có phiên bản.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <div class="lms-card">
+        <h4>Truy vết ngược — Các nơi đang sử dụng</h4>
+        {% if referencing_items %}
+            <table class="lms-table">
+                <thead><tr><th>Khóa / Lớp</th><th>Chương</th><th>Phiên bản khóa</th></tr></thead>
+                <tbody>
+                    {% for ci in referencing_items %}
+                        <tr>
+                            <td>{{ ci.module.course.title }}</td>
+                            <td>{{ ci.module.title }}</td>
+                            <td>{% if ci.pinned_version %}v{{ ci.pinned_version.version_number }}{% else %}-{% endif %}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% else %}
+            <p class="lms-muted">Học liệu này chưa được gắn vào lớp học hoặc khóa mẫu nào.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

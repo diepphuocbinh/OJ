@@ -1,0 +1,21 @@
+{% extends "lms/base_lms.html" %}
+
+{% block lms_body %}
+<div class="lms-card">
+    <div class="lms-card-header">
+        <h3>Chọn loại học liệu cần tạo</h3>
+        <a href="{{ url('lms:library_list') }}" class="lms-btn">Quay lại Kho</a>
+    </div>
+    <div class="lms-grid">
+        {% for h in handlers %}
+            <a href="{{ url('lms:library_create_handler', h.code) }}" class="lms-card" style="text-decoration:none; color:inherit; margin:0;">
+                <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
+                    <i class="fa {{ h.icon }}" style="font-size:1.5em; color:{{ h.color }};"></i>
+                    <strong style="font-size:1.05em;">{{ h.label }}</strong>
+                </div>
+                <p class="lms-muted" style="margin:0;">{{ h.description }}</p>
+            </a>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

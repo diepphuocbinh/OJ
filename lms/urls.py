@@ -1,0 +1,59 @@
+from django.urls import path
+
+from lms.views import classroom, course_builder, dashboard, library, organization, player
+
+app_name = 'lms'
+
+urlpatterns = [
+    path('', dashboard.dashboard_view, name='dashboard'),
+
+    # Classrooms & Enrollment
+    path('classes/', classroom.classroom_list, name='classroom_list'),
+    path('classes/create/', classroom.classroom_create, name='classroom_create'),
+    path('classes/join/', classroom.classroom_join, name='classroom_join'),
+    path('classes/<slug:code>/', classroom.classroom_detail, name='classroom_detail'),
+    path('classes/<slug:code>/roster/', classroom.classroom_roster, name='classroom_roster'),
+    path('classes/<slug:code>/announcements/create/', classroom.announcement_create, name='announcement_create'),
+    path('classes/<slug:code>/apply-blueprint/', classroom.apply_blueprint_view, name='apply_blueprint'),
+
+    # Master Course Blueprints
+    path('blueprints/', classroom.blueprint_list, name='blueprint_list'),
+    path('blueprints/create/', classroom.blueprint_create, name='blueprint_create'),
+
+    # 3-zone Course Builder (HTMX + SortableJS)
+    path('builder/<int:course_id>/', course_builder.course_builder, name='course_builder'),
+    path('builder/<int:course_id>/modules/create/', course_builder.module_create, name='module_create'),
+    path('builder/modules/<int:module_id>/delete/', course_builder.module_delete, name='module_delete'),
+    path('builder/<int:course_id>/reorder/', course_builder.reorder_structure, name='reorder_structure'),
+    path('builder/<int:course_id>/picker/library/', course_builder.picker_library_search, name='picker_library_search'),
+    path('builder/<int:course_id>/picker/create/<str:handler_code>/', course_builder.picker_create_form, name='picker_create_form'),
+    path('builder/<int:course_id>/picker/csoj/', course_builder.picker_csoj_search, name='picker_csoj_search'),
+    path('builder/<int:course_id>/items/add-library/', course_builder.item_add_from_library, name='item_add_from_library'),
+    path('builder/<int:course_id>/items/create/<str:handler_code>/', course_builder.item_create_new, name='item_create_new'),
+    path('builder/<int:course_id>/items/link-csoj/', course_builder.item_link_csoj, name='item_link_csoj'),
+    path('builder/items/<int:item_id>/config/', course_builder.item_config_panel, name='item_config_panel'),
+    path('builder/items/<int:item_id>/toggle/', course_builder.item_toggle_visibility, name='item_toggle_visibility'),
+    path('builder/items/<int:item_id>/upgrade-version/', course_builder.item_upgrade_version, name='item_upgrade_version'),
+    path('builder/items/<int:item_id>/resync-vnoj/', course_builder.item_resync_vnoj, name='item_resync_vnoj'),
+    path('builder/items/<int:item_id>/delete/', course_builder.item_delete, name='item_delete'),
+    path('builder/prerequisites/<int:prereq_id>/delete/', course_builder.item_delete_prerequisite, name='item_delete_prerequisite'),
+
+    # Resource Library
+    path('library/', library.library_list, name='library_list'),
+    path('library/create/', library.library_create, name='library_create'),
+    path('library/create/<str:handler_code>/', library.library_create, name='library_create_handler'),
+    path('library/<int:resource_id>/', library.library_detail, name='library_detail'),
+    path('library/<int:resource_id>/fork/', library.library_fork, name='library_fork'),
+    path('library/<int:resource_id>/archive/', library.library_archive, name='library_archive'),
+    path('library/<int:resource_id>/delete/', library.library_delete, name='library_delete'),
+
+    # Player
+    path('play/<int:item_id>/', player.course_item_play, name='course_item_play'),
+
+    # Organization Hub (Departments, Subjects, Topics)
+    path('org-hub/', organization.organization_hub, name='organization_hub'),
+    path('org-hub/departments/create/', organization.department_create, name='department_create'),
+    path('org-hub/departments/<int:dept_id>/add-member/', organization.department_add_member, name='department_add_member'),
+    path('org-hub/subjects/create/', organization.subject_create, name='subject_create'),
+    path('org-hub/topics/create/', organization.topic_create, name='topic_create'),
+]

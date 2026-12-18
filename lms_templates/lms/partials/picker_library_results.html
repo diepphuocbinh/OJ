@@ -1,0 +1,26 @@
+{% if resources %}
+    {% for entry in resources %}
+        <div class="lms-item-row">
+            <div>
+                <span class="lms-badge" style="color:{{ entry.handler.color if entry.handler else '#475569' }};">
+                    <i class="fa {{ entry.handler.icon if entry.handler else 'fa-file-o' }}"></i>
+                    {{ entry.handler.label if entry.handler else entry.resource.handler_code }}
+                </span>
+                <strong>{{ entry.resource.title }}</strong>
+                <div class="lms-muted">
+                    Tác giả: {{ entry.resource.owner.user.username }} ·
+                    {% if entry.resource.current_version %}v{{ entry.resource.current_version.version_number }} · {% endif %}
+                    Đang dùng ở {{ entry.usage.classroom_count }} lớp
+                </div>
+            </div>
+            <form action="{{ url('lms:item_add_from_library', course.id) }}" method="post">
+                {% csrf_token %}
+                <input type="hidden" name="resource_id" value="{{ entry.resource.id }}">
+                <input type="hidden" name="module_id" value="{{ module_id }}">
+                <button type="submit" class="lms-btn lms-btn-sm lms-btn-primary">+ Gắn vào khóa</button>
+            </form>
+        </div>
+    {% endfor %}
+{% else %}
+    <p class="lms-muted">Không tìm thấy học liệu phù hợp trong Kho.</p>
+{% endif %}

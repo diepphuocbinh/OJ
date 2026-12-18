@@ -1,0 +1,41 @@
+{% if problems %}
+    <h4 style="margin:6px 0;">Bài tập CSOJ (Problems)</h4>
+    {% for p in problems %}
+        <div class="lms-item-row">
+            <div>
+                <code>{{ p.code }}</code> — <strong>{{ p.name }}</strong>
+                <span class="lms-muted">({{ p.points }}đ)</span>
+            </div>
+            <form action="{{ url('lms:item_link_csoj', course.id) }}" method="post">
+                {% csrf_token %}
+                <input type="hidden" name="kind" value="problem">
+                <input type="hidden" name="code" value="{{ p.code }}">
+                <input type="hidden" name="module_id" value="{{ module_id }}">
+                <button type="submit" class="lms-btn lms-btn-sm lms-btn-success">+ Gắn bài</button>
+            </form>
+        </div>
+    {% endfor %}
+{% endif %}
+
+{% if contests %}
+    <h4 style="margin:10px 0 6px 0;">Kỳ thi CSOJ (Contests)</h4>
+    {% for c in contests %}
+        <div class="lms-item-row">
+            <div>
+                <code>{{ c.key }}</code> — <strong>{{ c.name }}</strong>
+                {% if c.is_private %}<span class="lms-badge lms-badge-warning">Private</span>{% endif %}
+            </div>
+            <form action="{{ url('lms:item_link_csoj', course.id) }}" method="post">
+                {% csrf_token %}
+                <input type="hidden" name="kind" value="contest">
+                <input type="hidden" name="code" value="{{ c.key }}">
+                <input type="hidden" name="module_id" value="{{ module_id }}">
+                <button type="submit" class="lms-btn lms-btn-sm lms-btn-warning">+ Gắn Contest</button>
+            </form>
+        </div>
+    {% endfor %}
+{% endif %}
+
+{% if not problems and not contests %}
+    <p class="lms-muted">Không tìm thấy Problem hoặc Contest khớp từ khóa.</p>
+{% endif %}

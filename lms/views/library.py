@@ -1,0 +1,194 @@
+"""Resource Library views (browse, create, inspect reverse-references, fork, archive)."""
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
+from django.db.models import Q
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_POST
+
+from lms.forms import ResourceMetaForm
+from lms.models import GRADE_LEVEL_CHOICES, CourseItem, Resource, ResourceTag, Subject, Topic
+from lms.permissions import (
+    can_edit_resource,
+    can_view_resource,
+    get_profile,
+    is_lms_teacher,
+    visible_resources_queryset,
+)
+from lms.resources.registry import get_handler, list_handlers
+
+
+def _sync_tags(resource, tags_text):
+    names = [t.strip() for t in (tags_text or '').split(',') if t.strip()]
+    tags = []
+    for name in names:
+        tag, _ = ResourceTag.objects.get_or_create(name=name)
+        tags.append(tag)
+    resource.tags.set(tags)
+
+
+@login_required
+def library_list(request):
+    if not is_lms_teacher(request.user):
+        raise PermissionDenied('Kho học liệu chỉ dành cho giáo viên.')
+
+    qs = visible_resources_queryset(request.user).select_related(
+        'owner__user', 'subject', 'topic', 'current_version',
+    ).prefetch_related('tags')
+
+    show_archived = request.GET.get('archived') == '1'
+    qs = qs.filter(is_archived=show_archived)
+
+    q = (request.GET.get('q') or '').strip()
+    handler_code = (request.GET.get('handler') or '').strip()
+    subject_id = (request.GET.get('subject') or '').strip()
+    grade = (request.GET.get('grade') or '').strip()
+    scope = (request.GET.get('scope') or '').strip()
+
+    if q:
+        qs = qs.filter(Q(title__icontains=q) | Q(description__icontains=q) | Q(tags__name__icontains=q)).distinct()
+    if handler_code:
+        qs = qs.filter(handler_code=handler_code)
+    if subject_id.isdigit():
+        qs = qs.filter(subject_id=int(subject_id))
+    if grade.isdigit():
+        qs = qs.filter(grade_level=int(grade))
+    if scope:
+        qs = qs.filter(share_scope=scope)
+
+    rows = []
+    for r in qs[:100]:
+        rows.append({
+            'resource': r,
+            'handler': r.get_handler(),
+            'usage': r.usage_stats(),
+            'can_edit': can_edit_resource(request.user, r),
+        })
+
+    return render(request, 'lms/library_list.html', {
+        'title': 'Kho học liệu gốc',
+        'nav_tab': ['lms'],
+        'rows': rows,
+        'handlers': list_handlers(),
+        'subjects': Subject.objects.filter(is_active=True),
+        'grade_choices': GRADE_LEVEL_CHOICES,
+        'filters': {
+            'q': q,
+            'handler': handler_code,
+            'subject': subject_id,
+            'grade': grade,
+            'scope': scope,
+            'archived': show_archived,
+        },
+    })
+
+
+@login_required
+@transaction.atomic
+def library_create(request, handler_code=None):
+    if not is_lms_teacher(request.user):
+        raise PermissionDenied('Chỉ giáo viên mới được tạo học liệu.')
+
+    handlers = list_handlers()
+    if not handler_code:
+        return render(request, 'lms/library_choose_handler.html', {
+            'title': 'Chọn loại học liệu mới',
+            'nav_tab': ['lms'],
+            'handlers': handlers,
+        })
+
+    handler = get_handler(handler_code)
+    if not handler:
+        messages.error(request, 'Loại học liệu không tồn tại.')
+        return redirect('lms:library_list')
+
+    if request.method == 'POST':
+        meta_form = ResourceMetaForm(request.POST)
+        handler_form = handler.get_form_class()(request.POST, request.FILES)
+        if meta_form.is_valid() and handler_form.is_valid():
+            resource = meta_form.save(commit=False)
+            resource.owner = get_profile(request.user)
+            resource.handler_code = handler.code
+            resource.save()
+            meta_form.save_m2m()
+            _sync_tags(resource, meta_form.cleaned_data.get('tags_text'))
+            handler.on_save(resource, handler_form.cleaned_data, uploaded_files=request.FILES, user=request.user)
+            messages.success(request, f'Đã tạo học liệu "{resource.title}" trong Kho.')
+            return redirect('lms:library_detail', resource_id=resource.id)
+    else:
+        meta_form = ResourceMetaForm()
+        handler_form = handler.get_form_class()()
+
+    return render(request, 'lms/library_form.html', {
+        'title': f'Tạo học liệu: {handler.label}',
+        'nav_tab': ['lms'],
+        'handler': handler,
+        'meta_form': meta_form,
+        'handler_form': handler_form,
+        'is_edit': False,
+    })
+
+
+@login_required
+def library_detail(request, resource_id):
+    resource = get_object_or_404(
+        Resource.objects.select_related('owner__user', 'subject', 'topic', 'current_version', 'forked_from'),
+        pk=resource_id,
+    )
+    if not can_view_resource(request.user, resource):
+        raise PermissionDenied('Bạn không có quyền xem học liệu này.')
+
+    referencing_items = CourseItem.objects.filter(resource=resource).select_related(
+        'module__course__classroom', 'pinned_version',
+    )
+    return render(request, 'lms/library_detail.html', {
+        'title': resource.title,
+        'nav_tab': ['lms'],
+        'resource': resource,
+        'handler': resource.get_handler(),
+        'usage': resource.usage_stats(),
+        'versions': resource.versions.select_related('created_by__user'),
+        'referencing_items': referencing_items,
+        'can_edit': can_edit_resource(request.user, resource),
+    })
+
+
+@login_required
+@require_POST
+def library_fork(request, resource_id):
+    resource = get_object_or_404(Resource, pk=resource_id)
+    if not can_view_resource(request.user, resource):
+        raise PermissionDenied('Bạn không có quyền nhân bản học liệu này.')
+    forked = resource.fork_for(get_profile(request.user))
+    messages.success(request, f'Đã nhân bản thành "{forked.title}" (bản riêng của bạn).')
+    return redirect('lms:library_detail', resource_id=forked.id)
+
+
+@login_required
+@require_POST
+def library_archive(request, resource_id):
+    resource = get_object_or_404(Resource, pk=resource_id)
+    if not can_edit_resource(request.user, resource):
+        raise PermissionDenied('Bạn không có quyền lưu trữ học liệu này.')
+    resource.is_archived = not resource.is_archived
+    resource.save(update_fields=['is_archived', 'updated_at'])
+    state = 'lưu trữ' if resource.is_archived else 'khôi phục'
+    messages.success(request, f'Đã {state} học liệu "{resource.title}".')
+    return redirect('lms:library_detail', resource_id=resource.id)
+
+
+@login_required
+@require_POST
+def library_delete(request, resource_id):
+    resource = get_object_or_404(Resource, pk=resource_id)
+    if not can_edit_resource(request.user, resource):
+        raise PermissionDenied('Bạn không có quyền xóa học liệu này.')
+    try:
+        resource.delete()
+        messages.success(request, 'Đã xóa vĩnh viễn học liệu chưa từng được sử dụng.')
+        return redirect('lms:library_list')
+    except ValidationError as exc:
+        messages.error(request, '; '.join(exc.messages))
+        return redirect('lms:library_detail', resource_id=resource.id)

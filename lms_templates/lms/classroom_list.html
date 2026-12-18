@@ -1,0 +1,45 @@
+{% extends "lms/base_lms.html" %}
+
+{% block lms_body %}
+<div class="lms-card">
+    <div class="lms-card-header">
+        <h3>Danh sách lớp học {% if show_archived %}(Đã lưu trữ){% endif %}</h3>
+        <div style="display:flex; gap:8px;">
+            {% if show_archived %}
+                <a href="{{ url('lms:classroom_list') }}" class="lms-btn">Lớp đang hoạt động</a>
+            {% else %}
+                <a href="{{ url('lms:classroom_list') }}?archived=1" class="lms-btn">Xem lớp đã lưu trữ</a>
+            {% endif %}
+            {% if is_teacher %}
+                <a href="{{ url('lms:classroom_create') }}" class="lms-btn lms-btn-primary"><i class="fa fa-plus"></i> Tạo lớp mới</a>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if classrooms %}
+        <div class="lms-grid">
+            {% for cls in classrooms %}
+                <div class="lms-card" style="margin:0;">
+                    <h4 style="margin:0 0 6px 0;"><a href="{{ url('lms:classroom_detail', cls.code) }}">{{ cls.name }}</a></h4>
+                    <div class="lms-muted">
+                        {% if cls.course.subject %}{{ cls.course.subject.name }} · {% endif %}
+                        {% if cls.academic_year %}{{ cls.academic_year }} · {% endif %}
+                        {{ cls.student_count }} học sinh
+                    </div>
+                    {% if cls.description %}
+                        <p style="margin:8px 0 0 0; font-size:0.9em;">{{ cls.description[:120] }}</p>
+                    {% endif %}
+                    <div style="margin-top:10px; display:flex; gap:6px;">
+                        <a href="{{ url('lms:classroom_detail', cls.code) }}" class="lms-btn lms-btn-sm lms-btn-primary">Mở lớp</a>
+                        {% if is_teacher %}
+                            <a href="{{ url('lms:course_builder', cls.course_id) }}" class="lms-btn lms-btn-sm">Soạn nội dung</a>
+                        {% endif %}
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p class="lms-muted">Chưa có lớp học nào.</p>
+    {% endif %}
+</div>
+{% endblock %}

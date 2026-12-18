@@ -1,0 +1,15 @@
+{% extends "lms/base_lms.html" %}
+
+{% block lms_body %}
+<div class="lms-card" style="max-width:720px;">
+    <div class="lms-card-header">
+        <h3>Tạo Khóa học mẫu (Blueprint)</h3>
+        <a href="{{ url('lms:blueprint_list') }}" class="lms-btn">Quay lại</a>
+    </div>
+    <form method="post" class="lms-form">
+        {% csrf_token %}
+        {{ form.as_p() }}
+        <button type="submit" class="lms-btn lms-btn-primary">Tạo khóa mẫu</button>
+    </form>
+</div>
+{% endblock %}

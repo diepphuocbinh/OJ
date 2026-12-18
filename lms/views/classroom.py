@@ -1,0 +1,353 @@
+"""Classroom management, Blueprint management, Enrollment & Announcements."""
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.db import transaction
+from django.db.models import Count, Q
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_POST
+
+from judge.models import Organization
+from lms.forms import AnnouncementForm, ClassroomCreateForm, CourseBlueprintForm
+from lms.models import (
+    ClassAnnouncement,
+    ClassEnrollment,
+    ClassGroup,
+    Classroom,
+    Course,
+    GradeEntry,
+    ReadingLog,
+)
+from lms.permissions import (
+    get_profile,
+    is_class_member,
+    is_class_staff,
+    is_class_teacher,
+    is_lms_teacher,
+    visible_blueprints_queryset,
+)
+from lms.services.blueprint import clone_blueprint_to_course
+from lms.services.enrollment import (
+    bulk_enroll_usernames,
+    join_classroom_by_code,
+    sync_students_from_organization,
+)
+from lms.services.prerequisites import check_item_unlocked
+
+
+@login_required
+def classroom_list(request):
+    profile = get_profile(request.user)
+    teacher_mode = is_lms_teacher(request.user)
+    show_archived = request.GET.get('archived') == '1'
+
+    if request.user.is_superuser:
+        qs = Classroom.objects.all()
+    else:
+        qs = Classroom.objects.filter(
+            Q(created_by=profile)
+            | Q(enrollments__profile=profile, enrollments__status='active')
+        ).distinct()
+
+    qs = qs.filter(is_archived=show_archived).select_related('course', 'course__subject', 'department', 'organization')
+    qs = qs.annotate(
+        student_count=Count(
+            'enrollments',
+            filter=Q(enrollments__role='student', enrollments__status='active'),
+            distinct=True,
+        )
+    )
+    return render(request, 'lms/classroom_list.html', {
+        'title': 'Danh sách lớp học',
+        'nav_tab': ['lms'],
+        'classrooms': qs,
+        'is_teacher': teacher_mode,
+        'show_archived': show_archived,
+    })
+
+
+@login_required
+@transaction.atomic
+def classroom_create(request):
+    if not is_lms_teacher(request.user):
+        raise PermissionDenied('Bạn cần quyền Giáo viên LMS để tạo lớp học.')
+    profile = get_profile(request.user)
+    blueprints_qs = visible_blueprints_queryset(request.user)
+
+    if request.method == 'POST':
+        form = ClassroomCreateForm(request.POST, blueprints_qs=blueprints_qs)
+        if form.is_valid():
+            cd = form.cleaned_data
+            course = Course.objects.create(
+                title=cd['name'],
+                description=cd['description'],
+                owner=profile,
+                subject=cd['subject'],
+                grade_level=int(cd['grade_level']),
+                is_blueprint=False,
+            )
+            classroom = Classroom.objects.create(
+                name=cd['name'],
+                description=cd['description'],
+                course=course,
+                organization=cd['organization'],
+                department=cd['department'],
+                academic_year=cd['academic_year'],
+                semester=cd['semester'],
+                require_join_approval=cd['require_join_approval'],
+                created_by=profile,
+            )
+            ClassEnrollment.objects.create(
+                classroom=classroom,
+                profile=profile,
+                role='teacher',
+                status='active',
+            )
+            if cd.get('blueprint'):
+                cloned = clone_blueprint_to_course(cd['blueprint'], course, clear_schedule=True)
+                messages.success(
+                    request,
+                    f'Đã tạo lớp "{classroom.name}" và áp dụng {cloned} mục từ khóa mẫu "{cd["blueprint"].title}".',
+                )
+            else:
+                messages.success(request, f'Đã tạo lớp học "{classroom.name}" (Mã tham gia: {classroom.join_code}).')
+            return redirect('lms:classroom_detail', code=classroom.code)
+    else:
+        form = ClassroomCreateForm(blueprints_qs=blueprints_qs)
+
+    return render(request, 'lms/classroom_create.html', {
+        'title': 'Tạo lớp học mới',
+        'nav_tab': ['lms'],
+        'form': form,
+    })
+
+
+@login_required
+@require_POST
+def classroom_join(request):
+    profile = get_profile(request.user)
+    code = request.POST.get('join_code', '')
+    classroom, msg = join_classroom_by_code(profile, code)
+    if classroom:
+        messages.success(request, msg)
+        if is_class_member(request.user, classroom):
+            return redirect('lms:classroom_detail', code=classroom.code)
+    else:
+        messages.error(request, msg)
+    return redirect('lms:dashboard')
+
+
+@login_required
+def classroom_detail(request, code):
+    classroom = get_object_or_404(
+        Classroom.objects.select_related('course', 'course__subject', 'department', 'organization'),
+        code=code,
+    )
+    if not is_class_member(request.user, classroom):
+        raise PermissionDenied('Bạn không thuộc lớp học này.')
+
+    profile = get_profile(request.user)
+    staff_view = is_class_staff(request.user, classroom)
+    teacher_view = is_class_teacher(request.user, classroom)
+
+    modules_qs = classroom.course.modules.prefetch_related(
+        'items__resource',
+        'items__pinned_version',
+        'items__prerequisites__required_item',
+        'items__target_groups',
+    ).order_by('order', 'id')
+    if not staff_view:
+        modules_qs = modules_qs.filter(is_visible=True)
+
+    grade_map = {
+        g.course_item_id: g
+        for g in GradeEntry.objects.filter(classroom=classroom, profile=profile)
+    }
+    reading_map = {
+        r.course_item_id: r
+        for r in ReadingLog.objects.filter(course_item__module__course=classroom.course, profile=profile)
+    }
+
+    modules_data = []
+    total_items = 0
+    completed_items = 0
+    for mod in modules_qs:
+        items_data = []
+        for item in mod.items.all():
+            if not staff_view:
+                if not item.is_visible or not item.is_profile_targeted(profile):
+                    continue
+            unlocked, unmet = (True, []) if staff_view else check_item_unlocked(profile, item)
+            grade = grade_map.get(item.id)
+            reading = reading_map.get(item.id)
+            total_items += 1
+            if grade and grade.status in ('submitted', 'graded'):
+                completed_items += 1
+            items_data.append({
+                'item': item,
+                'handler': item.resource.get_handler(),
+                'unlocked': unlocked,
+                'unmet': unmet,
+                'grade': grade,
+                'reading': reading,
+            })
+        modules_data.append({'module': mod, 'item_rows': items_data})
+
+    progress_pct = round((completed_items / total_items) * 100) if total_items else 0
+    announcements = classroom.announcements.select_related('author__user')[:10]
+    blueprints = visible_blueprints_queryset(request.user) if teacher_view else Course.objects.none()
+
+    return render(request, 'lms/classroom_detail.html', {
+        'title': classroom.name,
+        'nav_tab': ['lms'],
+        'classroom': classroom,
+        'staff_view': staff_view,
+        'teacher_view': teacher_view,
+        'modules_data': modules_data,
+        'progress_pct': progress_pct,
+        'total_items': total_items,
+        'completed_items': completed_items,
+        'announcements': announcements,
+        'announcement_form': AnnouncementForm(),
+        'blueprints': blueprints,
+    })
+
+
+@login_required
+@require_POST
+def announcement_create(request, code):
+    classroom = get_object_or_404(Classroom, code=code)
+    if not is_class_staff(request.user, classroom):
+        raise PermissionDenied('Chỉ giáo viên/trợ giảng mới được đăng thông báo lớp.')
+    form = AnnouncementForm(request.POST)
+    if form.is_valid():
+        ann = form.save(commit=False)
+        ann.classroom = classroom
+        ann.author = get_profile(request.user)
+        ann.save()
+        messages.success(request, 'Đã đăng thông báo lớp học.')
+    else:
+        messages.error(request, 'Vui lòng nhập đầy đủ tiêu đề và nội dung thông báo.')
+    return redirect('lms:classroom_detail', code=classroom.code)
+
+
+@login_required
+@require_POST
+def apply_blueprint_view(request, code):
+    classroom = get_object_or_404(Classroom, code=code)
+    if not is_class_teacher(request.user, classroom):
+        raise PermissionDenied('Chỉ giáo viên lớp mới được áp dụng khóa học mẫu.')
+    bp_id = request.POST.get('blueprint_id')
+    blueprint = get_object_or_404(visible_blueprints_queryset(request.user), pk=bp_id)
+    count = clone_blueprint_to_course(blueprint, classroom.course, clear_schedule=True)
+    messages.success(request, f'Đã sao chép {count} mục từ khóa học mẫu "{blueprint.title}" vào lớp.')
+    return redirect('lms:course_builder', course_id=classroom.course_id)
+
+
+@login_required
+def classroom_roster(request, code):
+    classroom = get_object_or_404(Classroom.objects.select_related('organization'), code=code)
+    if not is_class_staff(request.user, classroom):
+        raise PermissionDenied('Bạn không có quyền quản lý thành viên lớp này.')
+    teacher_view = is_class_teacher(request.user, classroom)
+
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        if action == 'bulk_enroll':
+            role = request.POST.get('role', 'student')
+            if role != 'student' and not teacher_view:
+                raise PermissionDenied('Chỉ giáo viên chính mới được thêm giáo viên/trợ giảng.')
+            res = bulk_enroll_usernames(classroom, request.POST.get('usernames', ''), role=role)
+            msg = f'Đã thêm {res["added"]} thành viên, cập nhật {res["updated"]}.'
+            if res['not_found']:
+                msg += f' Không tìm thấy: {", ".join(res["not_found"][:10])}.'
+            messages.success(request, msg)
+        elif action == 'sync_org' and teacher_view:
+            org_id = request.POST.get('organization_id') or classroom.organization_id
+            org = Organization.objects.filter(pk=org_id).first() if org_id else None
+            if org:
+                res = sync_students_from_organization(classroom, org)
+                messages.success(request, f'Đồng bộ từ "{org.name}": thêm {res["added"]} học sinh (bỏ qua {res["skipped"]}).')
+            else:
+                messages.error(request, 'Vui lòng chọn Tổ chức CSOJ để đồng bộ.')
+        elif action == 'regenerate_code' and teacher_view:
+            new_code = classroom.regenerate_join_code()
+            messages.success(request, f'Đã đổi mã tham gia lớp thành: {new_code}')
+        elif action == 'toggle_join_code' and teacher_view:
+            classroom.join_code_enabled = not classroom.join_code_enabled
+            classroom.save(update_fields=['join_code_enabled', 'updated_at'])
+            messages.success(request, 'Đã cập nhật trạng thái mã tham gia lớp.')
+        elif action == 'approve_enrollment':
+            enr = get_object_or_404(ClassEnrollment, pk=request.POST.get('enrollment_id'), classroom=classroom)
+            enr.status = 'active'
+            enr.save(update_fields=['status'])
+            messages.success(request, f'Đã duyệt {enr.profile.user.username} vào lớp.')
+        elif action == 'remove_enrollment' and teacher_view:
+            enr = get_object_or_404(ClassEnrollment, pk=request.POST.get('enrollment_id'), classroom=classroom)
+            enr.status = 'removed'
+            enr.save(update_fields=['status'])
+            messages.info(request, f'Đã xóa {enr.profile.user.username} khỏi lớp.')
+        elif action == 'create_group':
+            gname = (request.POST.get('group_name') or '').strip()
+            if gname:
+                grp, created = ClassGroup.objects.get_or_create(classroom=classroom, name=gname)
+                member_ids = request.POST.getlist('member_ids')
+                if member_ids:
+                    grp.members.set(member_ids)
+                messages.success(request, f'Đã {"tạo" if created else "cập nhật"} nhóm "{gname}".')
+        return redirect('lms:classroom_roster', code=classroom.code)
+
+    enrollments = classroom.enrollments.exclude(status='removed').select_related('profile', 'profile__user')
+    groups = classroom.groups.prefetch_related('members__user')
+    students_active = enrollments.filter(role='student', status='active')
+
+    return render(request, 'lms/classroom_roster.html', {
+        'title': f'Thành viên lớp: {classroom.name}',
+        'nav_tab': ['lms'],
+        'classroom': classroom,
+        'teacher_view': teacher_view,
+        'enrollments': enrollments,
+        'students_active': students_active,
+        'groups': groups,
+        'organizations': Organization.objects.all().order_by('name'),
+    })
+
+
+@login_required
+def blueprint_list(request):
+    if not is_lms_teacher(request.user):
+        raise PermissionDenied('Chỉ giáo viên mới được xem danh sách Khóa học mẫu.')
+    blueprints = (
+        visible_blueprints_queryset(request.user)
+        .select_related('owner__user', 'subject')
+        .annotate(module_count=Count('modules', distinct=True))
+    )
+    return render(request, 'lms/blueprint_list.html', {
+        'title': 'Khóa học mẫu (Master Blueprints)',
+        'nav_tab': ['lms'],
+        'blueprints': blueprints,
+    })
+
+
+@login_required
+def blueprint_create(request):
+    if not is_lms_teacher(request.user):
+        raise PermissionDenied('Chỉ giáo viên mới được tạo Khóa học mẫu.')
+    if request.method == 'POST':
+        form = CourseBlueprintForm(request.POST)
+        if form.is_valid():
+            bp = form.save(commit=False)
+            bp.owner = get_profile(request.user)
+            bp.is_blueprint = True
+            bp.save()
+            form.save_m2m()
+            messages.success(request, f'Đã tạo khóa học mẫu "{bp.title}".')
+            return redirect('lms:course_builder', course_id=bp.id)
+    else:
+        form = CourseBlueprintForm()
+    return render(request, 'lms/blueprint_form.html', {
+        'title': 'Tạo khóa học mẫu (Blueprint)',
+        'nav_tab': ['lms'],
+        'form': form,
+    })

@@ -1,0 +1,14 @@
+<div class="lms-card" style="margin:0;">
+    <h4 style="margin-top:0;">
+        <i class="fa {{ handler.icon }}" style="color:{{ handler.color }};"></i>
+        Tạo mới: {{ handler.label }}
+    </h4>
+    <form action="{{ url('lms:item_create_new', course.id, handler.code) }}" method="post" enctype="multipart/form-data" class="lms-form">
+        {% csrf_token %}
+        <input type="hidden" name="module_id" value="{{ module_id }}">
+        {{ meta_form.as_p() }}
+        <hr>
+        {{ handler_form.as_p() }}
+        <button type="submit" class="lms-btn lms-btn-success"><i class="fa fa-check"></i> Lưu vào Kho &amp; Gắn vào chương</button>
+    </form>
+</div>

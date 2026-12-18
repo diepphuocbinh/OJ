@@ -1,0 +1,311 @@
+{% extends "lms/base_lms.html" %}
+
+{% block lms_body %}
+<div class="lms-card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+    <div>
+        <h3 style="margin:0;">
+            <i class="fa fa-cogs"></i> Course Builder: {{ course.title }}
+            {% if course.is_blueprint %}<span class="lms-badge lms-badge-primary">Khóa mẫu</span>{% endif %}
+        </h3>
+        <div class="lms-muted">Kéo-thả để sắp xếp thứ tự chương và bài học (hỗ trợ kéo giữa các chương).</div>
+    </div>
+    <div style="display:flex; gap:8px;">
+        <button type="button" class="lms-btn lms-btn-primary" onclick="openPickerModal('')">
+            <i class="fa fa-plus"></i> Thêm nội dung
+        </button>
+        {% if classroom %}
+            <a href="{{ url('lms:classroom_detail', classroom.code) }}" class="lms-btn">Xem lớp học</a>
+        {% else %}
+            <a href="{{ url('lms:blueprint_list') }}" class="lms-btn">Danh sách khóa mẫu</a>
+        {% endif %}
+    </div>
+</div>
+
+<div class="lms-builder-layout">
+    <!-- Zone 1: Module & CourseItem drag-drop tree -->
+    <div>
+        <div id="lms-modules-container">
+            {% for mv in modules_view %}
+                <div class="lms-module-box" data-module-id="{{ mv.module.id }}">
+                    <div class="lms-module-head">
+                        <div>
+                            <span class="lms-drag-handle module-handle" title="Kéo để đổi thứ tự chương"><i class="fa fa-bars"></i></span>
+                            <strong>{{ mv.module.title }}</strong>
+                            {% if not mv.module.is_visible %}<span class="lms-badge lms-badge-warning">Ẩn</span>{% endif %}
+                        </div>
+                        <div style="display:flex; gap:6px; align-items:center;">
+                            <button type="button" class="lms-btn lms-btn-sm lms-btn-primary"
+                                    onclick="openPickerModal('{{ mv.module.id }}')">
+                                <i class="fa fa-plus"></i> Thêm bài
+                            </button>
+                            <form action="{{ url('lms:module_delete', mv.module.id) }}" method="post" style="display:inline;"
+                                  onsubmit="return confirm('Xóa chương này và toàn bộ liên kết bài trong chương?');">
+                                {% csrf_token %}
+                                <button type="submit" class="lms-btn lms-btn-sm lms-btn-danger" title="Xóa chương">
+                                    <i class="fa fa-trash"></i>
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                    <ul class="lms-item-list" data-module-id="{{ mv.module.id }}">
+                        {% for row in mv.item_rows %}
+                            <li class="lms-item-row{% if not row.item.is_visible %} lms-item-hidden{% endif %}"
+                                data-item-id="{{ row.item.id }}">
+                                <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                                    <span class="lms-drag-handle item-handle" title="Kéo để sắp xếp"><i class="fa fa-ellipsis-v"></i></span>
+                                    <span class="lms-badge"
+                                          style="border-color:{{ row.handler.color if row.handler else '#94a3b8' }}; color:{{ row.handler.color if row.handler else '#475569' }};">
+                                        <i class="fa {{ row.handler.icon if row.handler else 'fa-file-o' }}"></i>
+                                    </span>
+                                    <div style="min-width:0;">
+                                        <div>
+                                            <strong>{{ row.item.display_title }}</strong>
+                                            {% if row.item.pinned_version %}
+                                                <span class="lms-badge">v{{ row.item.pinned_version.version_number }} - khóa</span>
+                                            {% endif %}
+                                            {% if row.item.has_newer_version %}
+                                                <span class="lms-badge lms-badge-warning">Có bản mới!</span>
+                                            {% endif %}
+                                            {% if row.prereq_count %}
+                                                <span class="lms-badge lms-badge-primary"><i class="fa fa-lock"></i> {{ row.prereq_count }} ĐK</span>
+                                            {% endif %}
+                                        </div>
+                                        <div class="lms-muted">
+                                            Dùng ở {{ row.usage.classroom_count }} lớp, {{ row.usage.course_count }} khóa
+                                            {% if row.item.due_at %} · Hạn: {{ row.item.due_at.strftime('%d/%m %H:%M') }}{% endif %}
+                                            · {{ row.item.max_score }}đ (×{{ row.item.weight }})
+                                        </div>
+                                    </div>
+                                </div>
+                                <div style="display:flex; gap:4px; flex-shrink:0;">
+                                    <button type="button" class="lms-btn lms-btn-sm lms-btn-primary"
+                                            hx-get="{{ url('lms:item_config_panel', row.item.id) }}"
+                                            hx-target="#lms-slide-panel-body"
+                                            hx-swap="innerHTML">
+                                        <i class="fa fa-sliders"></i> Cấu hình
+                                    </button>
+                                    <form action="{{ url('lms:item_toggle_visibility', row.item.id) }}" method="post" style="display:inline;">
+                                        {% csrf_token %}
+                                        <button type="submit" class="lms-btn lms-btn-sm" title="Ẩn/Hiện">
+                                            <i class="fa {% if row.item.is_visible %}fa-eye{% else %}fa-eye-slash{% endif %}"></i>
+                                        </button>
+                                    </form>
+                                    <form action="{{ url('lms:item_delete', row.item.id) }}" method="post" style="display:inline;"
+                                          onsubmit="return confirm('Gỡ mục này khỏi khóa học? (Học liệu gốc trong Kho vẫn còn nguyên)');">
+                                        {% csrf_token %}
+                                        <button type="submit" class="lms-btn lms-btn-sm lms-btn-danger" title="Gỡ khỏi khóa">
+                                            <i class="fa fa-times"></i>
+                                        </button>
+                                    </form>
+                                </div>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            {% else %}
+                <div class="lms-card"><p class="lms-muted">Chưa có chương nào. Thêm chương đầu tiên ở bên dưới.</p></div>
+            {% endfor %}
+        </div>
+
+        <div class="lms-card">
+            <h4 style="margin-top:0;"><i class="fa fa-folder-o"></i> Thêm chương mới</h4>
+            <form action="{{ url('lms:module_create', course.id) }}" method="post" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                {% csrf_token %}
+                <input type="text" name="title" placeholder="Tên chương / Chủ đề..." required
+                       style="flex:1; min-width:220px; padding:7px 10px; border:1px solid var(--lms-border); border-radius:6px;">
+                <input type="hidden" name="is_visible" value="on">
+                <button type="submit" class="lms-btn lms-btn-primary"><i class="fa fa-plus"></i> Thêm chương</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Zone 3: Slide-over Right Config Panel -->
+    <aside class="lms-slide-panel">
+        <div id="lms-slide-panel-body">
+            <h4 style="margin-top:0;"><i class="fa fa-sliders"></i> Ngăn cấu hình bài học</h4>
+            <p class="lms-muted">
+                Nhấn nút <strong>Cấu hình</strong> ở bất kỳ dòng bài học nào để chỉnh sửa lịch mở/đóng, đối tượng giao (nhóm/cá nhân),
+                trọng số điểm, điều kiện tiên quyết và các tùy chọn riêng theo năng lực (<code>supports_*</code>) của loại học liệu.
+            </p>
+        </div>
+    </aside>
+</div>
+
+<!-- Zone 2: 3-Tab "+ Thêm nội dung" Picker Modal -->
+<div id="lms-picker-modal" class="lms-modal-backdrop" onclick="if (event.target === this) closePickerModal();">
+    <div class="lms-modal">
+        <div class="lms-card-header">
+            <h3><i class="fa fa-plus-circle"></i> Thêm nội dung vào khóa học</h3>
+            <button type="button" class="lms-btn lms-btn-sm" onclick="closePickerModal()">✕ Đóng</button>
+        </div>
+        <input type="hidden" id="picker-target-module-id" value="">
+
+        <div class="lms-tabs">
+            <button type="button" class="lms-tab-btn active" id="tab-btn-lib" onclick="switchPickerTab('lib')">
+                1. Chọn từ Kho học liệu
+            </button>
+            <button type="button" class="lms-tab-btn" id="tab-btn-new" onclick="switchPickerTab('new')">
+                2. Tạo / Upload mới
+            </button>
+            <button type="button" class="lms-tab-btn" id="tab-btn-csoj" onclick="switchPickerTab('csoj')">
+                3. Liên kết từ CSOJ
+            </button>
+        </div>
+
+        <!-- Tab 1: Library -->
+        <div id="picker-tab-lib">
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                <input type="text" id="picker-lib-q" placeholder="Tìm theo tên, mô tả, thẻ..."
+                       style="flex:1; min-width:180px; padding:6px 10px; border:1px solid var(--lms-border); border-radius:6px;"
+                       oninput="loadPickerLibrary()">
+                <select id="picker-lib-handler" onchange="loadPickerLibrary()"
+                        style="padding:6px 8px; border:1px solid var(--lms-border); border-radius:6px;">
+                    <option value="">Tất cả loại học liệu</option>
+                    {% for h in handlers %}
+                        <option value="{{ h.code }}">{{ h.label }}</option>
+                    {% endfor %}
+                </select>
+                <select id="picker-lib-subject" onchange="loadPickerLibrary()"
+                        style="padding:6px 8px; border:1px solid var(--lms-border); border-radius:6px;">
+                    <option value="">Tất cả môn</option>
+                    {% for s in subjects %}
+                        <option value="{{ s.id }}">{{ s.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div id="picker-lib-results" class="lms-muted">Đang tải...</div>
+        </div>
+
+        <!-- Tab 2: Create New (auto-generated from RESOURCE_HANDLERS) -->
+        <div id="picker-tab-new" style="display:none;">
+            <div class="lms-grid" style="margin-bottom:14px;">
+                {% for h in handlers %}
+                    <button type="button" class="lms-card" style="text-align:left; cursor:pointer; margin:0;"
+                            onclick="loadPickerCreateForm('{{ h.code }}')">
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <i class="fa {{ h.icon }}" style="color:{{ h.color }}; font-size:1.3em;"></i>
+                            <strong>{{ h.label }}</strong>
+                        </div>
+                        <div class="lms-muted" style="margin-top:6px;">{{ h.description }}</div>
+                    </button>
+                {% endfor %}
+            </div>
+            <div id="picker-create-form-container"></div>
+        </div>
+
+        <!-- Tab 3: Link CSOJ Problem / Contest -->
+        <div id="picker-tab-csoj" style="display:none;">
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                <input type="text" id="picker-csoj-q" placeholder="Tìm mã hoặc tên Problem / Contest trên CSOJ..."
+                       style="flex:1; min-width:200px; padding:6px 10px; border:1px solid var(--lms-border); border-radius:6px;"
+                       oninput="loadPickerCsoj()">
+                <select id="picker-csoj-kind" onchange="loadPickerCsoj()"
+                        style="padding:6px 8px; border:1px solid var(--lms-border); border-radius:6px;">
+                    <option value="problem">Bài tập (Problem)</option>
+                    <option value="contest">Kỳ thi (Contest)</option>
+                    <option value="all">Cả hai</option>
+                </select>
+            </div>
+            <div id="picker-csoj-results" class="lms-muted">Nhập từ khóa để tìm trên CSOJ...</div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block lms_js %}
+<script>
+(function () {
+    var reorderUrl = "{{ url('lms:reorder_structure', course.id) }}";
+    var libSearchUrl = "{{ url('lms:picker_library_search', course.id) }}";
+    var csojSearchUrl = "{{ url('lms:picker_csoj_search', course.id) }}";
+    var createFormTpl = "{{ url('lms:picker_create_form', course.id, '__CODE__') }}";
+
+    function getCsrfToken() {
+        var el = document.querySelector('input[name="csrfmiddlewaretoken"]');
+        return el ? el.value : '';
+    }
+
+    function persistOrder() {
+        var modules = [];
+        document.querySelectorAll('#lms-modules-container > .lms-module-box').forEach(function (modEl) {
+            var itemIds = [];
+            modEl.querySelectorAll('.lms-item-list > .lms-item-row').forEach(function (itemEl) {
+                itemIds.push(parseInt(itemEl.getAttribute('data-item-id'), 10));
+            });
+            modules.push({
+                id: parseInt(modEl.getAttribute('data-module-id'), 10),
+                items: itemIds
+            });
+        });
+        fetch(reorderUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrfToken() },
+            body: JSON.stringify({ modules: modules })
+        });
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        var modContainer = document.getElementById('lms-modules-container');
+        if (modContainer && window.Sortable) {
+            new Sortable(modContainer, {
+                handle: '.module-handle',
+                animation: 150,
+                onEnd: persistOrder
+            });
+            document.querySelectorAll('.lms-item-list').forEach(function (listEl) {
+                new Sortable(listEl, {
+                    group: 'lms-course-items',
+                    handle: '.item-handle',
+                    animation: 150,
+                    onEnd: persistOrder
+                });
+            });
+        }
+    });
+
+    window.openPickerModal = function (moduleId) {
+        document.getElementById('picker-target-module-id').value = moduleId || '';
+        document.getElementById('lms-picker-modal').classList.add('open');
+        switchPickerTab('lib');
+    };
+
+    window.closePickerModal = function () {
+        document.getElementById('lms-picker-modal').classList.remove('open');
+    };
+
+    window.switchPickerTab = function (tab) {
+        ['lib', 'new', 'csoj'].forEach(function (t) {
+            document.getElementById('picker-tab-' + t).style.display = (t === tab) ? 'block' : 'none';
+            document.getElementById('tab-btn-' + t).classList.toggle('active', t === tab);
+        });
+        if (tab === 'lib') loadPickerLibrary();
+        if (tab === 'csoj') loadPickerCsoj();
+    };
+
+    window.loadPickerLibrary = function () {
+        var params = new URLSearchParams({
+            q: document.getElementById('picker-lib-q').value || '',
+            handler: document.getElementById('picker-lib-handler').value || '',
+            subject: document.getElementById('picker-lib-subject').value || '',
+            module_id: document.getElementById('picker-target-module-id').value || ''
+        });
+        htmx.ajax('GET', libSearchUrl + '?' + params.toString(), '#picker-lib-results');
+    };
+
+    window.loadPickerCsoj = function () {
+        var params = new URLSearchParams({
+            q: document.getElementById('picker-csoj-q').value || '',
+            kind: document.getElementById('picker-csoj-kind').value || 'problem',
+            module_id: document.getElementById('picker-target-module-id').value || ''
+        });
+        htmx.ajax('GET', csojSearchUrl + '?' + params.toString(), '#picker-csoj-results');
+    };
+
+    window.loadPickerCreateForm = function (code) {
+        var modId = document.getElementById('picker-target-module-id').value || '';
+        var url = createFormTpl.replace('__CODE__', encodeURIComponent(code)) + '?module_id=' + encodeURIComponent(modId);
+        htmx.ajax('GET', url, '#picker-create-form-container');
+    };
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,120 @@
+<div>
+    <h4 style="margin-top:0;">
+        <i class="fa {{ handler.icon if handler else 'fa-sliders' }}" style="color:{{ handler.color if handler else '#2563eb' }};"></i>
+        Cấu hình: {{ item.display_title }}
+    </h4>
+
+    <div style="margin-bottom:10px; display:flex; gap:6px; flex-wrap:wrap;">
+        {% if item.pinned_version %}
+            <span class="lms-badge">Đang khóa v{{ item.pinned_version.version_number }}</span>
+        {% endif %}
+        {% if item.has_newer_version %}
+            <form action="{{ url('lms:item_upgrade_version', item.id) }}" method="post" style="display:inline;">
+                {% csrf_token %}
+                <button type="submit" class="lms-btn lms-btn-sm lms-btn-warning">
+                    <i class="fa fa-arrow-up"></i> Cập nhật lên v{{ item.resource.current_version.version_number }}
+                </button>
+            </form>
+        {% endif %}
+        {% if item.resource.handler_code in ('vnoj_problem', 'vnoj_contest') and classroom %}
+            <form action="{{ url('lms:item_resync_vnoj', item.id) }}" method="post" style="display:inline;">
+                {% csrf_token %}
+                <button type="submit" class="lms-btn lms-btn-sm lms-btn-success">
+                    <i class="fa fa-refresh"></i> Đồng bộ điểm CSOJ ngay
+                </button>
+            </form>
+        {% endif %}
+    </div>
+
+    <form action="{{ url('lms:item_config_panel', item.id) }}" method="post" class="lms-form">
+        {% csrf_token %}
+        <p><label>Tên hiển thị riêng:</label>{{ form.title_override }}</p>
+        <p><label>Hướng dẫn giao bài:</label>{{ form.instructions }}</p>
+        <p><label>Đối tượng giao:</label>{{ form.target_scope }}</p>
+        {% if classroom %}
+            <p><label>Nhóm học sinh (khi chọn theo nhóm):</label>{{ form.target_groups }}</p>
+        {% endif %}
+        <p><label>Thời điểm mở:</label>{{ form.open_at }}</p>
+        <p><label>Hạn nộp:</label>{{ form.due_at }}</p>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <p><label>Điểm tối đa:</label>{{ form.max_score }}</p>
+            <p><label>Trọng số:</label>{{ form.weight }}</p>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <p><label>Nhóm cột điểm:</label>{{ form.grade_category }}</p>
+            <p><label>Chế độ tính điểm:</label>{{ form.scoring_mode }}</p>
+        </div>
+        <p><label>{{ form.is_visible }} Hiển thị cho học sinh</label></p>
+
+        {# Dynamic capability-driven sections #}
+        {% if handler and handler.supports_timer %}
+            <hr>
+            <strong>Cấu hình thời gian &amp; lượt làm</strong>
+            <p><label>Giới hạn phút:</label>{{ form.time_limit_minutes }}</p>
+            <p><label>Số lần làm tối đa:</label>{{ form.max_attempts }}</p>
+        {% endif %}
+
+        {% if handler and handler.supports_anti_cheat %}
+            <hr>
+            <strong>Chống gian lận</strong>
+            <p><label>{{ form.require_fullscreen }} Bắt buộc Fullscreen</label></p>
+            <p><label>Ngưỡng chuyển tab tự khóa:</label>{{ form.max_tab_switches }}</p>
+        {% endif %}
+
+        {% if handler and handler.supports_reading_track %}
+            <hr>
+            <strong>Theo dõi đọc tài liệu</strong>
+            <p><label>Số phút đọc tối thiểu:</label>{{ form.min_reading_minutes }}</p>
+            <p><label>% trang cần đọc tối thiểu:</label>{{ form.min_pages_pct }}</p>
+        {% endif %}
+
+        {% if item.resource.handler_code == 'vnoj_problem' %}
+            <hr>
+            <p><label>Khung thời gian tính bài nộp VNOJ:</label>{{ form.submission_window_mode }}</p>
+        {% elif item.resource.handler_code == 'vnoj_contest' %}
+            <hr>
+            <p><label>{{ form.allow_virtual }} Chấp nhận thi ảo (Virtual)</label></p>
+        {% endif %}
+
+        <hr>
+        <strong>Thêm điều kiện tiên quyết (Prerequisite)</strong>
+        <p>
+            <select name="add_prereq_item_id">
+                <option value="">-- Không thêm mới --</option>
+                {% for sib in sibling_items %}
+                    <option value="{{ sib.id }}">[{{ sib.module.title }}] {{ sib.display_title }}</option>
+                {% endfor %}
+            </select>
+        </p>
+        <div style="display:grid; grid-template-columns:2fr 1fr; gap:6px;">
+            <select name="add_prereq_rule">
+                <option value="completed">Đã hoàn thành</option>
+                <option value="min_score_pct">Đạt tối thiểu % điểm</option>
+                <option value="min_reading_pct">Đọc tối thiểu % tài liệu</option>
+            </select>
+            <input type="number" name="add_prereq_threshold" value="0" min="0" max="100" placeholder="%">
+        </div>
+
+        <div style="margin-top:14px;">
+            <button type="submit" class="lms-btn lms-btn-primary" style="width:100%; justify-content:center;">
+                <i class="fa fa-save"></i> Lưu cấu hình
+            </button>
+        </div>
+    </form>
+
+    {% if prereqs %}
+        <hr>
+        <strong>Điều kiện tiên quyết hiện có:</strong>
+        {% for pr in prereqs %}
+            <div class="lms-item-row" style="margin-top:6px;">
+                <span style="font-size:0.85em;">
+                    {{ pr.required_item.display_title }} ({{ pr.get_rule_type_display() }}{% if pr.threshold %} {{ pr.threshold }}%{% endif %})
+                </span>
+                <form action="{{ url('lms:item_delete_prerequisite', pr.id) }}" method="post">
+                    {% csrf_token %}
+                    <button type="submit" class="lms-btn lms-btn-sm lms-btn-danger">✕</button>
+                </form>
+            </div>
+        {% endfor %}
+    {% endif %}
+</div>
