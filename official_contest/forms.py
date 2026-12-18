@@ -6,6 +6,7 @@ from django.utils.translation import gettext_lazy as _
 
 from judge.models import Contest
 from official_contest.models import OfficialContestConfig
+from official_contest.permissions import can_manage_all_official_contests
 
 
 class OfficialContestConfigForm(forms.ModelForm):
@@ -55,7 +56,7 @@ class OfficialContestConfigForm(forms.ModelForm):
             self.fields.pop('contest', None)
         else:
             qs = Contest.objects.filter(official_config__isnull=True).order_by('-start_time', '-id')
-            if user and not (user.is_superuser or user.is_staff or user.has_perm('judge.edit_all_contest')):
+            if user and not can_manage_all_official_contests(user):
                 qs = qs.filter(authors=user.profile) | qs.filter(curators=user.profile)
                 qs = qs.distinct().order_by('-start_time', '-id')
             self.fields['contest'].queryset = qs

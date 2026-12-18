@@ -343,7 +343,7 @@
                             {% if request.user.is_staff or request.user.is_superuser or request.user.has_perm('offline_judge.manage_exam') or request.user.has_perm('offline_judge.build_exam_package') %}
                                 <li><a href="{{ url('offline_judge:exam_list') }}">{{ _('Chấm bài Offline') }}</a></li>
                             {% endif %}
-                            {% if request.user.is_staff or request.user.is_superuser or request.user.has_perm('official_contest.manage_official_contest') or request.user.has_perm('judge.edit_all_contest') or request.user.has_perm('judge.edit_own_contest') %}
+                            {% if request.user.is_superuser or request.user.has_perm('official_contest.manage_official_contest') %}
                                 <li><a href="{{ url('official_contest:list') }}">{{ _('Kỳ thi chính thức') }}</a></li>
                             {% endif %}
                             <li><a href="{{ url('user_edit_profile') }}">{{ _('Edit profile') }}</a></li>

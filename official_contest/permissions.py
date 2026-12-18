@@ -6,25 +6,38 @@ from django.core.exceptions import PermissionDenied
 
 
 def can_manage_official_contests(user):
-    """Global permission to access /official-contest/ management panel."""
+    """
+    Global gate to access /official-contest/ management panel:
+    ONLY superusers or users/groups explicitly granted `official_contest.manage_official_contest`.
+    """
     if not user or not user.is_authenticated:
         return False
-    return bool(
-        user.is_superuser
-        or user.is_staff
-        or user.has_perm('official_contest.manage_official_contest')
-        or user.has_perm('judge.edit_all_contest')
-        or user.has_perm('judge.edit_own_contest')
-    )
+    return bool(user.is_superuser or user.has_perm('official_contest.manage_official_contest'))
+
+
+def can_manage_all_official_contests(user):
+    """Return True if user can view/manage Official Contests belonging to other authors."""
+    if not can_manage_official_contests(user):
+        return False
+    return bool(user.is_superuser or user.has_perm('judge.edit_all_contest'))
 
 
 def can_manage_specific_official_contest(user, contest):
-    """Permission to manage a specific OfficialContestConfig & its Proctor Dashboard."""
-    if not user or not user.is_authenticated:
+    """
+    Object-level permission for a specific OfficialContestConfig & its Proctor Dashboard:
+      - Must pass global gate (`can_manage_official_contests`).
+      - Superuser (or user with `judge.edit_all_contest`) can manage any Official Contest.
+      - Other authorized teachers (including `is_staff` without `edit_all_contest`) can ONLY
+        manage Official Contests where they are listed in `contest.authors` or `contest.curators`.
+    """
+    if not can_manage_official_contests(user):
         return False
-    if user.is_superuser or user.is_staff or user.has_perm('official_contest.manage_official_contest'):
+    if can_manage_all_official_contests(user):
         return True
-    return contest.is_editable_by(user)
+    profile = getattr(user, 'profile', None)
+    if profile is not None and profile.id in contest.editor_ids:
+        return True
+    return False
 
 
 class OfficialContestAccessMixin(LoginRequiredMixin):

@@ -22,6 +22,7 @@ from official_contest.models import (
 )
 from official_contest.permissions import (
     OfficialContestAccessMixin,
+    can_manage_all_official_contests,
     can_manage_specific_official_contest,
 )
 from official_contest.services.accounts import (
@@ -75,12 +76,7 @@ class OfficialContestListView(OfficialContestAccessMixin, View):
             )
             .order_by('-contest__start_time', '-id')
         )
-        if not (
-            request.user.is_superuser
-            or request.user.is_staff
-            or request.user.has_perm('official_contest.manage_official_contest')
-            or request.user.has_perm('judge.edit_all_contest')
-        ):
+        if not can_manage_all_official_contests(request.user):
             qs = qs.filter(Q(contest__authors=request.profile) | Q(contest__curators=request.profile)).distinct()
 
         q = (request.GET.get('q') or '').strip()
