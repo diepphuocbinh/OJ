@@ -164,6 +164,35 @@ def visible_blueprints_queryset(user):
     return qs.filter(q).distinct()
 
 
+def visible_questions_queryset(user):
+    """Return Question Bank items visible to a teacher/staff user (never exposed to students)."""
+    from lms.models import Question
+    if not is_lms_teacher(user):
+        return Question.objects.none()
+    if user.is_superuser:
+        return Question.objects.all()
+    profile = get_profile(user)
+    if not profile:
+        return Question.objects.none()
+    dept_ids = get_user_department_ids(user)
+    q = Q(owner=profile) | Q(share_scope='public_teachers')
+    if dept_ids:
+        q |= Q(share_scope='department', shared_departments__id__in=dept_ids)
+    return Question.objects.filter(q).distinct()
+
+
+def visible_quizzes_queryset(user):
+    from lms.models import Quiz
+    if not is_lms_teacher(user):
+        return Quiz.objects.none()
+    if user.is_superuser:
+        return Quiz.objects.all()
+    profile = get_profile(user)
+    if not profile:
+        return Quiz.objects.none()
+    return Quiz.objects.filter(owner=profile)
+
+
 def can_access_course_item(user, course_item):
     """Classroom-context access check (prevents cross-class IDOR)."""
     classroom = course_item.classroom

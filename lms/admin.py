@@ -11,10 +11,15 @@ from lms.models import (
     CourseItem,
     Department,
     DepartmentMembership,
+    EssayAttachment,
     GradeEntry,
     Module,
     Prerequisite,
     PrerequisiteOverride,
+    Question,
+    Quiz,
+    QuizQuestion,
+    QuizSubmission,
     ReadingLog,
     Resource,
     ResourceTag,
@@ -164,3 +169,39 @@ class GradeEntryAdmin(admin.ModelAdmin):
     list_display = ('classroom', 'course_item', 'profile', 'source_type', 'normalized_score', 'override_score', 'final_score', 'status', 'is_excused')
     list_filter = ('status', 'source_type', 'is_excused', 'classroom')
     raw_id_fields = ('classroom', 'course_item', 'profile')
+
+
+@admin.register(Question)
+class QuestionAdmin(admin.ModelAdmin):
+    list_display = ('id', 'question_type', 'cognitive_level', 'subject', 'grade_level', 'topic', 'owner', 'share_scope', 'is_archived')
+    list_filter = ('question_type', 'cognitive_level', 'subject', 'grade_level', 'share_scope', 'is_archived')
+    search_fields = ('stem',)
+    raw_id_fields = ('owner', 'topic')
+
+
+class QuizQuestionInline(admin.TabularInline):
+    model = QuizQuestion
+    extra = 0
+    raw_id_fields = ('question',)
+
+
+@admin.register(Quiz)
+class QuizAdmin(admin.ModelAdmin):
+    list_display = ('id', 'title', 'owner', 'subject', 'grade_level', 'tf_scoring_mode', 'review_policy')
+    list_filter = ('tf_scoring_mode', 'review_policy', 'subject', 'grade_level')
+    search_fields = ('title',)
+    raw_id_fields = ('owner',)
+    inlines = [QuizQuestionInline]
+
+
+@admin.register(QuizSubmission)
+class QuizSubmissionAdmin(admin.ModelAdmin):
+    list_display = ('id', 'quiz', 'attempt', 'auto_score', 'manual_score', 'total_score', 'max_score', 'needs_manual_grading')
+    list_filter = ('needs_manual_grading',)
+    raw_id_fields = ('attempt', 'quiz', 'graded_by')
+
+
+@admin.register(EssayAttachment)
+class EssayAttachmentAdmin(admin.ModelAdmin):
+    list_display = ('id', 'quiz_submission', 'question_id_snapshot', 'original_filename', 'uploaded_at')
+    raw_id_fields = ('quiz_submission',)

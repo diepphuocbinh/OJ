@@ -1,0 +1,64 @@
+{% extends "lms/base_lms.html" %}
+
+{% block lms_body %}
+<div class="lms-card" style="max-width:840px;">
+    <div class="lms-card-header">
+        <h3><i class="fa fa-file-excel-o"></i> Nhập câu hỏi từ Excel (.xlsx) hoặc Word (.docx)</h3>
+        <div style="display:flex; gap:8px;">
+            <a href="{{ url('lms:download_excel_template') }}" class="lms-btn lms-btn-sm"><i class="fa fa-download"></i> Tải mẫu Excel</a>
+            <a href="{{ url('lms:question_bank_list') }}" class="lms-btn lms-btn-sm">Quay lại</a>
+        </div>
+    </div>
+
+    <form method="post" enctype="multipart/form-data" class="lms-form">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="parse">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <p>
+                <label>Môn học:</label>
+                <select name="subject_id">
+                    <option value="">-- Chọn môn --</option>
+                    {% for s in subjects %}
+                        <option value="{{ s.id }}" {% if selected_subject and selected_subject.id == s.id %}selected{% endif %}>{{ s.name }}</option>
+                    {% endfor %}
+                </select>
+            </p>
+            <p>
+                <label>Khối lớp:</label>
+                <select name="grade_level">
+                    {% for gval, glabel in grade_choices %}
+                        <option value="{{ gval }}" {% if selected_grade == gval %}selected{% endif %}>{{ glabel }}</option>
+                    {% endfor %}
+                </select>
+            </p>
+        </div>
+        <p><label>Chọn file .xlsx hoặc .docx:</label><input type="file" name="import_file" accept=".xlsx,.docx" required></p>
+        <button type="submit" class="lms-btn lms-btn-primary">Đọc &amp; Xem trước</button>
+    </form>
+
+    {% if preview_result %}
+        <hr>
+        {% if preview_result.errors %}
+            <div class="alert alert-danger">
+                {% for err in preview_result.errors %}<div>{{ err }}</div>{% endfor %}
+            </div>
+        {% endif %}
+        {% if preview_result.valid %}
+            <form method="post" class="lms-form">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="commit">
+                <input type="hidden" name="subject_id" value="{{ selected_subject.id if selected_subject else '' }}">
+                <input type="hidden" name="grade_level" value="{{ selected_grade }}">
+                <input type="hidden" name="validated_payload_json" value="{{ validated_json_str }}">
+                <p><label>Tạo luôn Đề Quiz mới (tùy chọn):</label><input type="text" name="create_quiz_title" placeholder="Để trống nếu chỉ nhập vào Ngân hàng"></p>
+                {% for item in preview_result.valid %}
+                    <div class="lms-item-row">
+                        <label><input type="checkbox" name="selected_idx" value="{{ item.index }}" checked> <strong>#{{ item.index }} [{{ item.question_type }}]</strong> {{ item.stem[:140] }}</label>
+                    </div>
+                {% endfor %}
+                <button type="submit" class="lms-btn lms-btn-success" style="margin-top:10px;">Nhập {{ preview_result.valid|length }} câu vào Ngân hàng</button>
+            </form>
+        {% endif %}
+    {% endif %}
+</div>
+{% endblock %}

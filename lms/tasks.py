@@ -120,3 +120,9 @@ def enqueue_office_conversion(version):
         logger.warning('Celery broker unavailable; running LibreOffice conversion inline for version #%s', version.id)
         convert_office_version_sync(version.id)
         return False
+
+
+@shared_task(name='lms.finalize_expired_quiz_attempts')
+def finalize_expired_quiz_attempts_task():
+    from lms.services.scoring import finalize_expired_quiz_attempts
+    return finalize_expired_quiz_attempts()

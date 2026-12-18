@@ -19,10 +19,21 @@ from lms.models.organization import (
     Subject,
     Topic,
 )
+from lms.models.quiz import (
+    COGNITIVE_LEVEL_CHOICES,
+    QUESTION_TYPE_CHOICES,
+    EssayAttachment,
+    Question,
+    Quiz,
+    QuizQuestion,
+    QuizSubmission,
+)
 
 __all__ = [
     'GRADE_LEVEL_CHOICES',
     'SHARE_SCOPE_CHOICES',
+    'COGNITIVE_LEVEL_CHOICES',
+    'QUESTION_TYPE_CHOICES',
     'Subject',
     'Topic',
     'Department',
@@ -43,4 +54,9 @@ __all__ = [
     'AntiCheatLog',
     'ReadingLog',
     'GradeEntry',
+    'Question',
+    'Quiz',
+    'QuizQuestion',
+    'QuizSubmission',
+    'EssayAttachment',
 ]

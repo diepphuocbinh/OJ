@@ -1,6 +1,6 @@
 from django.urls import path
 
-from lms.views import api, classroom, course_builder, dashboard, library, organization, player
+from lms.views import api, classroom, course_builder, dashboard, library, organization, player, quiz
 
 app_name = 'lms'
 
@@ -69,4 +69,19 @@ urlpatterns = [
     path('org-hub/departments/<int:dept_id>/add-member/', organization.department_add_member, name='department_add_member'),
     path('org-hub/subjects/create/', organization.subject_create, name='subject_create'),
     path('org-hub/topics/create/', organization.topic_create, name='topic_create'),
+
+    # Phase 3: Question Bank, AI Prompt->JSON Import, File Import & Quiz
+    path('questions/', quiz.question_bank_list, name='question_bank_list'),
+    path('questions/create/', quiz.question_create_or_edit, name='question_create'),
+    path('questions/<int:question_id>/edit/', quiz.question_create_or_edit, name='question_edit'),
+    path('questions/ai-import/', quiz.question_ai_import, name='question_ai_import'),
+    path('questions/file-import/', quiz.question_file_import, name='question_file_import'),
+    path('questions/excel-template/', quiz.download_excel_template, name='download_excel_template'),
+    path('quizzes/', quiz.quiz_list, name='quiz_list'),
+    path('quizzes/create/', quiz.quiz_create, name='quiz_create'),
+    path('quizzes/<int:quiz_id>/builder/', quiz.quiz_builder, name='quiz_builder'),
+    path('api/quiz/<int:attempt_id>/autosave/', quiz.api_quiz_autosave, name='api_quiz_autosave'),
+    path('quiz/<int:attempt_id>/submit/', quiz.quiz_submit_view, name='quiz_submit'),
+    path('quiz/item/<int:item_id>/grade/', quiz.quiz_manual_grade, name='quiz_manual_grade'),
+    path('secure/quiz/attachment/<int:attachment_id>/', quiz.secure_essay_attachment, name='secure_essay_attachment'),
 ]

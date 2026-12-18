@@ -1,0 +1,154 @@
+"""Resource handler for CT 2018 Quiz / Exam backed by lms.Quiz."""
+
+from django import forms
+from django.contrib.contenttypes.models import ContentType
+from django.shortcuts import render
+
+from lms.models import Quiz
+from lms.permissions import get_profile, is_class_staff
+from lms.resources.base import BaseResourceHandler
+from lms.resources.registry import register_handler
+from lms.services.grading import effective_item_config, get_or_create_attempt
+from lms.services.scoring import (
+    build_quiz_attempt_snapshot,
+    evaluate_review_visibility,
+    finalize_expired_quiz_attempts,
+    sanitize_snapshot_for_client,
+)
+from lms.services.shortcodes import render_lms_shortcodes
+
+
+class QuizResourceForm(forms.Form):
+    quiz = forms.ModelChoiceField(
+        queryset=Quiz.objects.all(),
+        label='Chọn đề kiểm tra (Quiz)',
+        help_text='Chọn đề đã tạo từ mục Đề kiểm tra / Ngân hàng câu hỏi.',
+    )
+    time_limit_minutes = forms.IntegerField(
+        min_value=0,
+        required=False,
+        initial=45,
+        label='Thời gian làm bài mặc định (phút, 0 = không giới hạn)',
+    )
+
+
+@register_handler
+class QuizHandler(BaseResourceHandler):
+    code = 'quiz'
+    label = 'Đề kiểm tra / Trắc nghiệm (CT 2018)'
+    description = 'Đề thi 4 dạng (MCQ, Đúng/Sai 4 ý, Trả lời ngắn, Tự luận), chấm tự động server-side, autosave và chống gian lận.'
+    category = 'assessment'
+    icon = 'fa-check-square-o'
+    color = '#ea580c'
+
+    supports_timer = True
+    supports_anti_cheat = True
+    supports_auto_grade = True
+    supports_reading_track = False
+    supports_rubric = True
+
+    def get_form_class(self):
+        return QuizResourceForm
+
+    def on_save(self, resource, cleaned_data, uploaded_files=None, user=None):
+        quiz = cleaned_data['quiz']
+        ct = ContentType.objects.get_for_model(Quiz)
+        resource.content_type = ct
+        resource.object_id = quiz.id
+        cfg = dict(resource.config or {})
+        cfg.update({
+            'quiz_id': quiz.id,
+            'time_limit_minutes': int(cleaned_data.get('time_limit_minutes') or 0),
+        })
+        resource.config = cfg
+        resource.save(update_fields=['content_type', 'object_id', 'config', 'updated_at'])
+
+        profile = getattr(user, 'profile', None) if user else resource.owner
+        return resource.create_new_version(
+            payload={
+                'quiz_id': quiz.id,
+                'quiz_title': quiz.title,
+                'question_count': quiz.quiz_questions.count(),
+                'tf_scoring_mode': quiz.tf_scoring_mode,
+            },
+            config_snapshot=cfg,
+            changelog=f'Liên kết đề thi: {quiz.title}',
+            created_by=profile,
+        )
+
+    def render_player(self, request, course_item, attempt=None, extra_context=None):
+        # Lazily finalize any expired orphaned attempts on this CourseItem
+        finalize_expired_quiz_attempts(course_item=course_item)
+
+        profile = get_profile(request.user)
+        staff_view = bool(course_item.classroom and is_class_staff(request.user, course_item.classroom))
+        version = course_item.effective_version
+        cfg = effective_item_config(course_item)
+        quiz_id = (version.payload or {}).get('quiz_id') if version else cfg.get('quiz_id')
+        quiz = Quiz.objects.filter(pk=quiz_id).first() if quiz_id else None
+
+        attempt_error = None
+        client_snapshot = {'questions': [], 'total_points': '0.00'}
+        if quiz and profile and not staff_view:
+            if request.GET.get('start') == '1' or request.GET.get('new_attempt') == '1':
+                attempt, attempt_error = get_or_create_attempt(
+                    course_item, profile, force_new=(request.GET.get('new_attempt') == '1'),
+                )
+            else:
+                # Resume active attempt if one exists
+                attempt = course_item.attempts.filter(profile=profile, status='in_progress').order_by('-started_at').first()
+
+            if attempt and attempt.status == 'in_progress':
+                if not (attempt.attempt_snapshot or {}).get('questions'):
+                    snap = build_quiz_attempt_snapshot(quiz)
+                    attempt.attempt_snapshot = snap
+                    attempt.save(update_fields=['attempt_snapshot', 'updated_at'])
+                client_snapshot = sanitize_snapshot_for_client(attempt.attempt_snapshot)
+
+        past_attempts = (
+            list(
+                course_item.attempts.filter(profile=profile)
+                .exclude(status='in_progress')
+                .select_related('quiz_submission')
+                .order_by('-attempt_number')
+            )
+            if profile else []
+        )
+
+        # Optional review of a completed attempt respecting Quiz.review_policy
+        review_attempt = None
+        review_policy = evaluate_review_visibility(course_item, quiz, is_staff=staff_view)
+        review_id = request.GET.get('review')
+        if review_id and review_id.isdigit() and profile:
+            cand = course_item.attempts.filter(pk=int(review_id)).select_related('quiz_submission').first()
+            if cand and (staff_view or cand.profile_id == profile.id) and cand.status != 'in_progress':
+                review_attempt = cand
+
+        pending_manual_count = 0
+        if staff_view:
+            pending_manual_count = course_item.attempts.filter(quiz_submission__needs_manual_grading=True).count()
+
+        ctx = {
+            'title': course_item.display_title,
+            'course_item': course_item,
+            'classroom': course_item.classroom,
+            'quiz': quiz,
+            'version': version,
+            'attempt': attempt,
+            'attempt_error': attempt_error,
+            'client_snapshot': client_snapshot,
+            'saved_answers': (attempt.answers or {}) if attempt else {},
+            'past_attempts': past_attempts,
+            'review_attempt': review_attempt,
+            'review_policy': review_policy,
+            'pending_manual_count': pending_manual_count,
+            'item_config': cfg,
+            'instructions_html': render_lms_shortcodes(course_item.instructions, request.user, course_item.classroom),
+            'is_staff_view': staff_view,
+            'handler': self,
+            'enable_postmessage': False,
+            'enable_reading_heartbeat': False,
+        }
+        if extra_context:
+            ctx.update(extra_context)
+        return render(request, 'lms/players/quiz.html', ctx)
